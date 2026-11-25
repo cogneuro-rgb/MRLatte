@@ -394,26 +394,6 @@ def cleanup_old_tract_results(max_age_hours: int = 24) -> None:
             shutil.rmtree(subdir, ignore_errors=True)
 
 
-# Backwards-compatible alias; the leading underscore implied "internal", which
-# is how it ended up being called from module scope in the first place.
-_cleanup_old_tract_results = cleanup_old_tract_results
-
-
-# Add your routes to the router instead of directly to app
-
-
-
-
-# Path to the Electron-built Windows desktop artefact. Built via:
-#   cd frontend && yarn dist:win
-# Env-overridable: `yarn dist:win` now writes outside the repo (see
-# MRLATTE_BUILD_DIR / tools/build), so the launcher can point this at the real
-# output location. Dev default is the in-tree electron-builder output.
-DESKTOP_ARTIFACTS_DIR = Path(os.environ.get(
-    'DESKTOP_ARTIFACTS_DIR', str(REPO_ROOT / 'frontend' / 'dist-electron')
-))
-
-
 
 
 
@@ -554,15 +534,6 @@ def _run_atlas_checks(atlas_dir: Path):
 # Requires the `dcm2niix` binary on PATH and `python-multipart` installed.
 
 
-def _largest_nifti(directory: Path):
-    cands = list(directory.glob("*.nii.gz")) + list(directory.glob("*.nii"))
-    if not cands:
-        return None
-    return max(cands, key=lambda p: p.stat().st_size)
-
-
-
-
 def _dicom_series_metadata(nii_path: Path) -> dict:
     """Build a series descriptor for a dcm2niix output. Reads the BIDS JSON
     sidecar (SeriesDescription) if present and the NIfTI header for dims."""
@@ -604,8 +575,6 @@ def _dicom_series_metadata(nii_path: Path) -> dict:
 # voxel-wise difference (follow-up − baseline) as a signed NIfTI plus
 # change metrics in response headers. Heavy/optional: requires SimpleITK, so
 # it runs in longitudinal_worker.py — see that file for why not in-process.
-
-from starlette.concurrency import run_in_threadpool
 
 LONGITUDINAL_WORKER_SCRIPT = ROOT_DIR / "longitudinal_worker.py"
 
@@ -703,40 +672,38 @@ def _atlas_specs_for(atlas: str):
     return [spec]
 
 
-def dissection_atlas_options():
-    """[{value, label}] for the dissection atlas picker."""
-    import atlas_registry
-
-    return [{"value": d["id"], "label": d["name"]} for d in atlas_registry.list_atlases()]
-
-
-
-
-
-
-
-
-# ---- DaLn mapper (degree-corrected lesion network mapping) --------------------
-
-
-
-
-
-
-
 # ---- One-Click Summary -------------------------------------------------------
 
+_SUMMARY_STATUS_LOCK = threading.Lock()
+
+
 def _summary_set_status(job_dir: Path, **fields):
-    """Merge fields into the job's status.json (source of truth for polling)."""
+    """Merge fields into the job's status.json (source of truth for polling).
+
+    Rewritten every 0.4 s while the job runs and polled at the same time, so
+    the write is atomic (tmp + os.replace): a plain write_text let a poll read
+    a half-written file and fail with a 500. On Windows the replace is refused
+    while a poller has the file open, hence the short retry.
+    """
     status_path = job_dir / "status.json"
-    current = {}
-    if status_path.exists():
+    with _SUMMARY_STATUS_LOCK:
         try:
             current = json.loads(status_path.read_text())
-        except Exception:  # noqa: BLE001
+        except Exception:  # noqa: BLE001 — absent or unreadable: start fresh
             current = {}
-    current.update(fields)
-    status_path.write_text(json.dumps(current))
+        current.update(fields)
+        fd, tmp = tempfile.mkstemp(dir=str(job_dir), suffix=".tmp")
+        with os.fdopen(fd, "w") as f:
+            json.dump(current, f)
+        for attempt in range(20):
+            try:
+                os.replace(tmp, status_path)
+                return
+            except PermissionError:
+                if attempt == 19:
+                    os.unlink(tmp)
+                    raise
+                time.sleep(0.01)
 
 
 # ---- Summary job cancellation -------------------------------------------
@@ -805,6 +772,23 @@ def packages_in_use() -> set:
         return {name for name, n in _PACKAGES_BUSY.items() if n > 0}
 
 
+def _worker_stdout_error(stdout: bytes):
+    """The {"error": "..."} a worker printed before exiting non-zero, or None.
+
+    Workers signal an EXPECTED, user-meaningful failure that way (lnm_worker's
+    "Lesion does not overlap the connectome brain mask", both dissect workers'
+    MNI-space guards). Callers must prefer it to stderr, whose last line is in
+    practice a benign SciPy `affine_transform` UserWarning.
+    """
+    try:
+        parsed = json.loads(stdout.decode(errors="replace"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if isinstance(parsed, dict) and parsed.get("error"):
+        return str(parsed["error"])
+    return None
+
+
 def _run_worker_json(script: Path, config: dict, workdir: Path, timeout: int, job_id: str = None):
     """Run a worker subprocess (isolated) and return its parsed JSON, or None.
 
@@ -844,21 +828,10 @@ def _run_worker_json(script: Path, config: dict, workdir: Path, timeout: int, jo
     if proc.returncode != 0:
         if job_id and _is_summary_cancelled(job_id):
             raise SummaryCancelled()
-        # Workers signal an EXPECTED, user-meaningful failure by printing a
-        # structured {"error": "..."} line on stdout and exiting non-zero (see
-        # lnm_worker.py's "Lesion does not overlap the connectome brain mask"
-        # path and both dissect workers' MNI-space guards). Prefer that message.
-        # Falling straight through to stderr surfaced whatever happened to be
-        # the last thing written there — in practice a benign SciPy
-        # `affine_transform` UserWarning from worker_common.py — so the UI
-        # reported "Lesion network mapping failed: UserWarning: The behavior of
-        # affine_transform ..." and the real, actionable reason was lost.
-        try:
-            parsed = json.loads(stdout.decode(errors="replace"))
-        except (ValueError, UnicodeDecodeError):
-            parsed = None
-        if isinstance(parsed, dict) and parsed.get("error"):
-            raise RuntimeError(str(parsed["error"]))
+        # Prefer the worker's own message (see _worker_stdout_error).
+        expected = _worker_stdout_error(stdout)
+        if expected:
+            raise RuntimeError(expected)
         err = stderr.decode(errors="replace")[-1000:]
         raise RuntimeError(err or f"worker exited {proc.returncode}")
     return json.loads(stdout.decode())
@@ -1246,39 +1219,12 @@ def _cancel_job(jobs_dir: Path, job_id: str):
 
 
 
-
-
-
-
-
-# ---- Spherical ROI builder ---------------------------------------------------
-
-
-
-
-
 # ---- Drawn-lesion persistence ------------------------------------------------
 def _safe_slug(name: str) -> str:
     """Filesystem-safe slug for a user-supplied lesion/case name."""
     keep = "".join(c if (c.isalnum() or c in "-_") else "_" for c in (name or "").strip())
     keep = keep.strip("._") or "unnamed"
     return keep[:80]
-
-
-
-
-
-
-# Include the router in the main app
-
-
-
-# Serve the built React app from the same origin as the API (production /
-# container). Mounted AFTER the /api router so API routes always win. This makes
-# any URL path open the app and removes CORS concerns in prod. Skipped in dev
-# when no build exists (the CRA dev server on :3000 serves the UI instead).
-
-# Configure logging
 
 
 # Re-export every top-level name (incl. _underscore helpers) so routers

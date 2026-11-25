@@ -41,10 +41,24 @@ def test_loose_files_and_a_zip_are_saved_and_converted(monkeypatch):
     r = TestClient(app).post("/api/convert/dicom", files=files)
     assert r.status_code == 200, r.text
     body = r.json()
-    assert seen["files"] == ["IM0001", "IM0002.dcm", "IM0003"]  # the zip unpacked, then removed
+    # Loose files keep their name behind an upload index; the zip unpacked, then removed.
+    assert seen["files"] == ["000000_IM0001", "000001_IM0002.dcm", "IM0003"]
     assert [s["description"] for s in body["series"]] == ["T1 MPRAGE"]
     # Not on the event loop's own thread.
     assert seen["thread"] != threading.main_thread().name
+
+
+def test_same_name_in_two_series_keeps_both(monkeypatch):
+    """A study's series folders all start at IM0001; the browser sends bare
+    names, and the second used to overwrite the first."""
+    seen = {}
+    monkeypatch.setattr(dicom.shutil, "which", lambda name: "/fake/dcm2niix")
+    monkeypatch.setattr(dicom, "_run_dcm2niix", _fake_dcm2niix(seen))
+    files = [("files", ("IM0001", b"series-1", "application/octet-stream")),
+             ("files", ("IM0001", b"series-2", "application/octet-stream"))]
+    r = TestClient(app).post("/api/convert/dicom", files=files)
+    assert r.status_code == 200, r.text
+    assert seen["files"] == ["000000_IM0001", "000001_IM0001"]
 
 
 def test_no_output_is_a_clear_error(monkeypatch):

@@ -3,17 +3,7 @@
 // into one report, then exposes status polling and result URLs (the run's
 // maps and data files). Mirrors lnm.js / tractDissection.js conventions.
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
-
-export async function summaryAvailable() {
-  try {
-    const r = await fetch(`${apiBase}/api/summary/available`);
-    if (!r.ok) return { ok: false, reason: `HTTP ${r.status}` };
-    return await r.json(); // { ok, reason?, dissect?, lnm? }
-  } catch (e) {
-    return { ok: false, reason: e.message };
-  }
-}
+import { apiBase } from "@/lib/apiBase";
 
 /**
  * Start a summary job.

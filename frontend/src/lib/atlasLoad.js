@@ -2,7 +2,7 @@
 //
 // The "ensure it's in the viewer -> get the volume -> get its labels" triple
 // was written out verbatim in three panels (OverlapPanel, LesionReportPanel,
-// OneClickSummaryPanel) with three slightly different sets of guards. They are
+// ReportPanel) with three slightly different sets of guards. They are
 // one operation, so they are one function.
 
 /**

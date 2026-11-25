@@ -10,6 +10,8 @@
 // in-memory File objects, so their bytes are embedded as base64 to make the
 // workspace self-contained (this enlarges the file — documented trade-off).
 
+import { downloadBlob } from "@/lib/download";
+
 // v5 adds userLayers[].transform (manual move / rotate / scale); v6 adds the
 // base volume itself, and files saved as links (path + size instead of a copy;
 // a DICOM base as its source folder or zip, converted again on open); v7 adds
@@ -72,25 +74,14 @@ export async function saveBinaryFile(defaultName, mime, bytes) {
     const r = await window.mrlatte.saveFile(defaultName, mime, bytesToBase64(data));
     return { canceled: !!r?.canceled, filePath: r?.filePath };
   }
-  const blob = new Blob([data], { type: mime || "application/octet-stream" });
-  const url = URL.createObjectURL(blob);
-  try {
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = defaultName;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  downloadBlob(new Blob([data], { type: mime || "application/octet-stream" }), defaultName);
   return { canceled: false, filePath: defaultName };
 }
 
 /** Persist a workspace object. Native dialog in Electron, blob download in web. */
 export async function saveWorkspace(workspace) {
   const json = JSON.stringify(workspace);
-  // Build a human-readable filename: mrlatte-<label>-<date>.nvws.json
+  // Build a human-readable filename: mrlatte-<label>-<date><WORKSPACE_EXT>
   const date = (workspace.savedAt || new Date().toISOString()).slice(0, 10);
   const rawLabel = (workspace.label || "session").replace(/[^a-zA-Z0-9_\-]/g, "_").slice(0, 40);
   const filename = `mrlatte-${rawLabel}-${date}${WORKSPACE_EXT}`;
@@ -98,15 +89,7 @@ export async function saveWorkspace(workspace) {
     const r = await window.mrlatte.saveWorkspace(json, filename);
     return !r?.canceled;
   }
-  const blob = new Blob([json], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([json], { type: "application/json" }), filename);
   return true;
 }
 

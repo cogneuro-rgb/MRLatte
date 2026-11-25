@@ -1,6 +1,7 @@
 import React from "react";
 import { donutArcPath } from "@/lib/svgArc";
 import { activeToggleCls } from "@/lib/buttonVariants";
+import { downloadBlob } from "@/lib/download";
 
 // Curated CSS gradients matching niivue colormap names. Used by PolarAngleDisc.
 const COLORMAP_GRADIENTS = {
@@ -263,16 +264,7 @@ function buildPolarAngleDiscCanvas({
 function exportPolarAngleDiscPng(params) {
   const canvas = buildPolarAngleDiscCanvas(params);
   canvas.toBlob((blob) => {
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    try {
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'polar_angle.png';
-      a.click();
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    if (blob) downloadBlob(blob, 'polar_angle.png');
   }, 'image/png');
 }
 

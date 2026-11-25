@@ -155,8 +155,10 @@ for _r in (status_router, modules_router, validation_router, dicom_router,
     api_router.include_router(_r)
 app.include_router(api_router)
 
-_cors_origins = os.environ.get('CORS_ORIGINS', '').split(',')
-_allow_credentials = bool(_cors_origins and _cors_origins != [''])
+_cors_origins = [o.strip() for o in os.environ.get('CORS_ORIGINS', '').split(',') if o.strip()]
+# Only explicit origins get credentials: CORS_ORIGINS=* used to turn them on
+# with a wildcard, which Starlette then answers by echoing ANY origin back.
+_allow_credentials = bool(_cors_origins) and "*" not in _cors_origins
 
 app.add_middleware(
     CORSMiddleware,
@@ -169,8 +171,7 @@ app.add_middleware(
     # Custom response headers must be explicitly exposed so the browser lets
     # JavaScript read them (allow_headers only governs request headers).
     expose_headers=["X-Registration-Metric", "X-Same-Grid", "X-Changed-Voxel-Pct",
-                    "X-Input-Streamlines", "X-Output-Streamlines",
-                    "X-Dissect-Selected", "X-Dissect-Input"],
+                    "X-Input-Streamlines", "X-Output-Streamlines"],
 )
 
 # Atlases resolve under the module root (MRLATTE_MODULE_ROOT), which is outside

@@ -2,7 +2,7 @@
 // Sends a lesion NIfTI to the backend and receives affected-tract metrics
 // and downloadable NIfTI + .trk files.
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
+import { apiBase } from "@/lib/apiBase";
 
 export async function dissectAvailable() {
   try {

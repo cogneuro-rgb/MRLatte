@@ -168,7 +168,17 @@ _BRIDGEABLE_KINDS = frozenset({"parcellation", "networks", "tracts"})
 #: also lists lqtpy's own bundled atlases and (see note below) can hold
 #: stale registrations for an atlas MRLatte has since removed.
 _bridge_state: "dict[str, tuple]" = {}
+#: Atlases seen but not bridged (no labels), by the same signature, so an
+#: unchanged registry still returns early without ever offering them.
+_bridge_skipped: "dict[str, tuple]" = {}
 _bridge_lock = threading.Lock()
+
+
+def _bridged_ids() -> "list[str]":
+    """The bridged ids, read under the lock: sync_atlases clears and refills
+    the state, and a request during that would otherwise see it empty."""
+    with _bridge_lock:
+        return sorted(_bridge_state.keys())
 
 
 def _atlas_registry():
@@ -239,19 +249,29 @@ def sync_atlases(force: bool = False) -> None:
         for d in descriptors
     }
     with _bridge_lock:
-        if not force and signature == _bridge_state:
+        if not force and signature == {**_bridge_state, **_bridge_skipped}:
             return
+        bridged, skipped = {}, {}
         for d in descriptors:
             key = d["id"]
-            if not force and _bridge_state.get(key) == signature.get(key):
+            if not force and _bridge_state.get(key) == signature[key]:
+                bridged[key] = signature[key]
+                continue
+            if not force and _bridge_skipped.get(key) == signature[key]:
+                skipped[key] = signature[key]
                 continue
             labels = _label_dict_for(d)
             if not labels:
+                # Not registered with lqtpy, so it must not be offered either.
+                skipped[key] = signature[key]
                 continue
             lqtpy.register_atlas(key, d["name"], d["volumePath"], labels,
                                   overwrite=True)
+            bridged[key] = signature[key]
         _bridge_state.clear()
-        _bridge_state.update(signature)
+        _bridge_state.update(bridged)
+        _bridge_skipped.clear()
+        _bridge_skipped.update(skipped)
 
 
 def bridged_atlas_ids() -> "list[str]":
@@ -259,7 +279,7 @@ def bridged_atlas_ids() -> "list[str]":
     if _ensure_lqtpy() is None:
         return []
     sync_atlases()
-    return sorted(_bridge_state.keys())
+    return _bridged_ids()
 
 
 def preload(timeout_s: float = None) -> dict:
@@ -280,7 +300,7 @@ def preload(timeout_s: float = None) -> dict:
         return result
     try:
         sync_atlases(force=True)
-        ids = sorted(_bridge_state.keys())
+        ids = _bridged_ids()
         lqtpy.preload(keys=ids)
         result["atlas_ids"] = ids
     except Exception as exc:  # noqa: BLE001 -- startup must never fail on this
@@ -312,7 +332,7 @@ def compute_metrics(lesion_path, atlas_ids, threshold: float = DEFAULT_THRESHOLD
 
     sync_atlases()
     wanted = list(atlas_ids or [])
-    available_ids = set(_bridge_state.keys())
+    available_ids = set(_bridged_ids())
     unknown = [a for a in wanted if a not in available_ids]
     if unknown:
         raise UnknownAtlasIdError(
@@ -812,7 +832,7 @@ def build_report_fragments(lesion_path, atlas_ids, sections, threshold: float = 
     style = _build_report_style(theme, ReportStyle)
 
     sync_atlases()
-    bridged = set(_bridge_state.keys())
+    bridged = set(_bridged_ids())
     wanted_atlases = list(atlas_ids or [])
     unknown_atlases = [a for a in wanted_atlases if a not in bridged]
     if unknown_atlases:

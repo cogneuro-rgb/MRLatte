@@ -584,7 +584,7 @@ def target_filtered_with_progress(streamlines, affine, mask, set_status, stage,
 
 
 # ── Cross-request atlas caching ──────────────────────────────────────────────
-# Workers are spawned fresh per request (asyncio.create_subprocess_exec), so an
+# Workers are spawned fresh per request (subprocess.run / Popen in a thread), so an
 # in-process cache alone never helps across requests — but nib.load() itself is
 # cheap for atlases (small files, and NiBabel lazy-loads .nii/.nii.gz via an
 # ArrayProxy). The real per-request cost this doesn't touch is the 673 MB

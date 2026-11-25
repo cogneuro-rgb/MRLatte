@@ -21,6 +21,8 @@ import { previewFindingFix } from "@/components/FixPreviewBar";
 import { useLqtpyFeature } from "@/hooks/useLqtpyFeature";
 import { OverlayTransformControls } from "@/components/OverlayTransformControls";
 import { IDENTITY_TRANSFORM } from "@/lib/overlayTransform";
+import { PEN_COLOURS } from "@/lib/penColours";
+import { isTypingTarget } from "@/hooks/use-keyboard-shortcuts";
 
 /**
  * DrawingPanel — unified MRIcroGL-style mask editor.
@@ -35,7 +37,6 @@ import { IDENTITY_TRANSFORM } from "@/lib/overlayTransform";
  */
 // The colours niivue paints labels 1-6 in (its default "$itksnap" draw table),
 // so each label button shows exactly what it draws.
-const PEN_COLOURS = ["#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#00FFFF", "#FF00FF"];
 // The same six at half chroma and identical luminance, for the unselected
 // buttons. Fading with opacity would dim the swatch toward the dark panel and
 // drop the dark digits below 4.5:1 (red, magenta); this keeps each digit's
@@ -302,9 +303,7 @@ export const DrawingPanel = ({
   useEffect(() => {
     const onKey = (e) => {
       if (!enabledRef.current) return;
-      const t = e.target;
-      const tag = t?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || t?.isContentEditable) return;
+      if (isTypingTarget(e.target)) return;
       const mod = e.ctrlKey || e.metaKey;
       if (!mod) return;
       const key = e.key.toLowerCase();

@@ -219,11 +219,11 @@ CASE_IDS = [c[0] for c in CASES]
 
 
 # Real shipped atlases (the actual `ho_overlap` / retinotopy payloads).
-# Paths are relative to ATLAS_DIR, which is grouped one folder per atlas family.
-REAL_ATLASES = ["harvard_oxford/harvard_oxford_cort.nii.gz",
-                "jhu/jhu_wm_atlas.nii.gz",
-                "juelich/juelich_atlas.nii.gz",
-                "aal/aal_atlas.nii.gz"]
+# Paths are relative to ATLAS_DIR: one folder per atlas id, <id>/<id>.nii.gz.
+REAL_ATLASES = ["harvard_oxford_cort/harvard_oxford_cort.nii.gz",
+                "jhu_wm/jhu_wm.nii.gz",
+                "juelich/juelich.nii.gz",
+                "aal/aal.nii.gz"]
 
 
 def _real_case(name):
@@ -372,7 +372,7 @@ def test_nearest_never_invents_labels(force_resample):
 
 
 def test_real_atlas_nearest_never_invents_labels():
-    src, tgt = _real_case("harvard_oxford/harvard_oxford_cort.nii.gz")
+    src, tgt = _real_case("harvard_oxford_cort/harvard_oxford_cort.nii.gz")
     got = vendored(src, tgt, interpolation="nearest", copy_header=True)
     src_labels = set(np.unique(_data(src)).tolist())
     out_labels = set(np.unique(_data(got)).tolist())

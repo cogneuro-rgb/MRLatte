@@ -2,24 +2,9 @@
 from fastapi import APIRouter, Query
 from deps import *  # noqa: F401,F403 (shared config, models, helpers)
 
-from routers.modules import module_snapshot
-
 router = APIRouter()
 
 
-@router.get("/summary/available")
-async def summary_available():
-    """Report what the summary can run: {ok, dissect, lnm}.
-
-    The summary always runs: it needs no optional module (its report's
-    figures are drawn by the frontend — the reports-figures module is not
-    involved). dissect/lnm mirror the `dissect`/`lnm` capabilities, i.e.
-    whether the tractogram and the connectome are installed.
-    """
-    caps = (await run_in_threadpool(module_snapshot))["capabilities"]
-    return {"ok": True,
-            "dissect": bool(caps.get("dissect")),
-            "lnm": bool(caps.get("lnm"))}
 @router.post("/summary/run")
 async def summary_run(file: UploadFile = File(...), payload: str = Form("{}")):
     """Kick off the One-Click Summary pipeline; returns a job id to poll.
@@ -46,9 +31,9 @@ async def summary_run(file: UploadFile = File(...), payload: str = Form("{}")):
     job_id = str(uuid.uuid4())
     job_dir = SUMMARY_RESULTS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
-    lesion_path = job_dir / os.path.basename(file.filename or "lesion.nii.gz")
-    with open(lesion_path, "wb") as dst:
-        shutil.copyfileobj(file.file, dst)
+    # Extension from the bytes, not the name (a mis-named .nii.gz breaks
+    # nibabel), and off the event loop: lesions can be large.
+    lesion_path = await run_in_threadpool(save_upload_nifti, file, job_dir)
 
     _summary_set_status(job_dir, stage="queued", message="Queued…",
                         progress=0.0, done=False, error=None)
@@ -81,11 +66,14 @@ async def summary_status(job_id: str):
     return JSONResponse(content=json.loads(status_path.read_text()))
 @router.get("/summary/result/{job_id}/{filename:path}")
 async def summary_result(job_id: str, filename: str):
-    """Serve a summary artifact by raw path (maps/…, data/…)."""
+    """Serve one summary artifact (maps/…, data/…). Like summary_download, the
+    path must be in the job's artifact manifest: a string check alone let an
+    absolute path (C:/…, //etc/…) replace the job folder in the join below,
+    and served status.json and the uploaded lesion."""
     if not _UUID4_RE.match(job_id):
         raise HTTPException(status_code=400, detail="Invalid job id.")
-    if "\\" in filename or ".." in filename:
-        raise HTTPException(status_code=400, detail="Invalid filename.")
+    if filename not in _summary_artifact_map(job_id):
+        raise HTTPException(status_code=404, detail="Result file not found")
     file_path = SUMMARY_RESULTS_DIR / job_id / filename
     if not file_path.exists() or not file_path.is_file():
         raise HTTPException(status_code=404, detail="Result file not found")

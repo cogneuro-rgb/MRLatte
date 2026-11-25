@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 import time
 from pathlib import Path
 from typing import List, Optional
@@ -72,9 +73,17 @@ def lesion_upload(file: UploadFile = File(...)):
     if not dest.exists():
         # Write-then-rename: a half-written file from a crashed/duplicate
         # upload can never be mistaken for a complete one under this id.
-        tmp = dest.with_name(dest.name + ".tmp")
-        tmp.write_bytes(data)
-        os.replace(tmp, dest)
+        # A unique temp name: two identical uploads at once shared one, and
+        # on Windows the second os.replace then failed with a 500.
+        fd, tmp = tempfile.mkstemp(dir=str(LESION_JOBS_DIR), suffix=".tmp")
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        try:
+            os.replace(tmp, dest)
+        except OSError:
+            os.unlink(tmp)
+            if not dest.exists():   # not just the identical twin winning
+                raise
 
     return {"lesion_id": digest, "bytes": len(data), "filename": dest.name}
 

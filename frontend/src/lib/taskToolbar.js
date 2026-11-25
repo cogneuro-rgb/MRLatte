@@ -1,8 +1,6 @@
 // The task toolbar (Preferences > Panels > Task toolbar, off by default): which
 // set the bar shows. Pure so the rules are testable; Dashboard supplies the facts.
 
-export const TOOL_MODES = ["viewing", "tracing", "analysing"];
-
 /** The task a state calls for, or null when there is none:
  *  tracing while draw mode is on; analysing while a lesion or activation layer
  *  is selected in the inspector. Tracing wins (you are mid-stroke). */

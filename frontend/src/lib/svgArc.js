@@ -8,7 +8,7 @@
 //   180° = bottom
 //   270° = left
 
-function polarToXY(cx, cy, r, deg) {
+export function polarToXY(cx, cy, r, deg) {
   const a = ((deg - 90) * Math.PI) / 180;
   return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
 }

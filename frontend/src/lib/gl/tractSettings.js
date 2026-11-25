@@ -1,4 +1,4 @@
-import { BASE_THICKNESS_MM, TRACT_OPACITY_GAMMA } from "@/lib/gl/tractShaders";
+import { BASE_THICKNESS_MM } from "@/lib/gl/tractShaders";
 
 // ===== mrview-parity tractography renderer: pure UI<->render-state math =====
 // No GL, no React. These are
@@ -39,37 +39,7 @@ export function sliderToThicknessMM(ui) {
   return BASE_THICKNESS_MM * Math.exp(2e-3 * mrview); // [0.047, 2.6] mm
 }
 
-// Tract opacity slider percent -> mrview's line_opacity (quadratic). Not
-// currently wired into the opacity slider's own onChange (that slider writes
-// mesh.opacity 0..1 directly, and TRACT_OPACITY_GAMMA is applied per-frame
-// inside tractRenderer.js) — exported per the module map for anything that
-// needs to display or reason about the *effective* mrview-equivalent opacity.
-export function opacityToLineOpacity(pct) {
-  const t = clamp(pct, 0, 100) / 100;
-  return Math.pow(t, TRACT_OPACITY_GAMMA);
-}
-
 // Display-fraction percent -> niivue fiberDecimationStride.
 export function pctToStride(pct) {
   return clamp(Math.round(100 / clamp(pct, 1, 100)), 1, 100);
-}
-
-// mrview's own default: 2x voxel size, floored at 2.5 mm. Offered as a
-// preset, NOT used as our default — see DEFAULT_TRACT_RENDER.slabMM = 5.
-// mrview defaults crop-to-slab ON at 2x voxel size. Here the slab is confined
-// to the 2D slice views only (the 3D shader-side discard is permanently
-// off), so this no longer risks hiding a whole-brain tract in the 3D render;
-// the 5mm default is instead the value that keeps the 2D slab from clipping
-// the optic-radiation bundle off empty edge slices (see the comment above
-// `meshThicknessOn2D: 5,` in NiivueViewer.jsx).
-//
-// Verified ground truth: pixDims lives at nv.volumes[0].hdr.pixDims[1..3]
-// (grep "pixDims" in dist/index.js — NVImage stores the NIfTI header's own
-// pixDims array under .hdr, there is no top-level nv.volumes[0].pixDims).
-export function defaultSlabMM(nv) {
-  const pixDims = nv?.volumes?.[0]?.hdr?.pixDims;
-  if (!pixDims || pixDims.length < 4) return 2.5;
-  const mean = (Math.abs(pixDims[1]) + Math.abs(pixDims[2]) + Math.abs(pixDims[3])) / 3;
-  if (!Number.isFinite(mean) || mean <= 0) return 2.5;
-  return Math.max(mean * 2, 2.5);
 }

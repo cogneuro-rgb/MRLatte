@@ -25,7 +25,7 @@ def _save_and_convert(files, in_dir: Path, out_dir: Path) -> dict:
     memory whole. Returns the dcm2niix result, the NIfTIs and step timings."""
     t0 = time.perf_counter()
     n_bytes = 0
-    for uf in files:
+    for i, uf in enumerate(files):
         name = os.path.basename(uf.filename or "file.dcm")
         uf.file.seek(0)
         if name.lower().endswith(".zip"):
@@ -37,7 +37,9 @@ def _save_and_convert(files, in_dir: Path, out_dir: Path) -> dict:
                 zf.extractall(in_dir)
             zpath.unlink(missing_ok=True)
         else:
-            dest = in_dir / name
+            # dcm2niix reads headers, not names; the index keeps series that
+            # reuse names (IM0001 in every folder) from overwriting each other.
+            dest = in_dir / f"{i:06d}_{name}"
             with open(dest, "wb") as out:
                 shutil.copyfileobj(uf.file, out, 1024 * 1024)
             n_bytes += dest.stat().st_size

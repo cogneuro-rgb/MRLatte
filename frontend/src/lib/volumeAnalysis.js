@@ -5,6 +5,8 @@
 // it. vol.dimsRAS / vol.matRAS describe NiiVue's reoriented RAS frame instead
 // (matRAS stored row by row), which only the drawing bitmap is laid out in.
 
+import { downloadBlob } from "@/lib/download";
+
 /**
  * The voxel grid `vol.img` is laid out in: { dims: [nx, ny, nz], A } with A
  * the 3x4 voxel -> world-mm rows. A NiiVue volume: the file's own order
@@ -500,13 +502,5 @@ export function overlapToCSV(rows) {
 }
 
 export function downloadText(filename, text, mime = "text/csv") {
-  const blob = new Blob([text], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([text], { type: mime }), filename);
 }

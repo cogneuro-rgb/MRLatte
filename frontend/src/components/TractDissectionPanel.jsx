@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useRef } from "react";
 import { GitBranch, Download, FileCode, SplitSquareHorizontal, Eye, EyeOff, Trash2, Save, Scissors } from "lucide-react";
 import FileUploader from "@/components/FileUploader";
 import { ToggleButton } from "@/components/ui/toggle-button";
@@ -19,7 +19,7 @@ import { useVisibleAtlases } from "@/hooks/use-atlases";
 import { useJobPoll } from "@/hooks/useJobPoll";
 import { buildStageSteps } from "@/lib/jobStages";
 import { toast } from "sonner";
-import { MAX_DEFAULT_NAME_LEN, stripNiftiExt, truncateName } from "@/lib/nameUtils";
+import { stripNiftiExt, truncateName } from "@/lib/nameUtils";
 import { activeToggleCls, primaryBtnCls } from "@/lib/buttonVariants";
 import { useModuleAvailable } from "@/hooks/useModuleAvailable";
 import { useReportDialog } from "@/hooks/useReportDialog";
@@ -321,7 +321,7 @@ export const TractDissectionPanel = ({
   };
 
   // ── Poll the running dissection job (hooks/useJobPoll.js) ──────────────────
-  // Mirrors OneClickSummaryPanel's poll loop. The heavy compute is unchanged —
+  // Mirrors ReportPanel's poll loop. The heavy compute is unchanged —
   // it just runs as a background job now, so we poll status.json for a progress
   // bar, then consume the final worker result (status.result) exactly as the
   // old single-await did (load the .trk mesh, show the result card, toasts).

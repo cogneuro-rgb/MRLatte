@@ -282,6 +282,9 @@ export function DockArea({ side }) {
   const [liveSize, setLiveSize] = useState(null);
   const [liveWeights, setLiveWeights] = useState(null);
   const refs = useRef({});
+  // A drag in progress, so unmounting mid-drag detaches its listeners.
+  const endDrag = useRef(null);
+  useEffect(() => () => endDrag.current?.(false), []);
   const setSlot = ctx?.setSlot;
   const slotRef = (k) => {
     if (!refs.current[k]) refs.current[k] = (el) => setSlot?.(k, el);
@@ -296,6 +299,25 @@ export function DockArea({ side }) {
   const weightOf = (d) => liveWeights?.[d.kind] ?? d.weight;
   const commit = (action) => setLayouts(layoutReducer(layoutsRef.current, { preset, ...action }));
 
+  // Follow one pointer drag. pointerup keeps the result; pointercancel (touch
+  // taken over, window lost the pointer) and unmount drop it — before, they
+  // left the listeners attached and the live size stuck.
+  const track = (move, finish) => {
+    const stop = (keep) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      endDrag.current = null;
+      finish(keep);
+    };
+    const onUp = () => stop(true);
+    const onCancel = () => stop(false);
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
+    endDrag.current = stop;
+  };
+
   // Drag the inner edge: the area's thickness.
   const onEdgeDown = (e) => {
     if (e.button !== 0) return;
@@ -309,14 +331,10 @@ export function DockArea({ side }) {
       last = Math.min(hi, Math.max(lo, from + sign * ((vertical ? ev.clientX : ev.clientY) - start)));
       setLiveSize(last);
     };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      commit({ type: "dockSize", side, size: last });
+    track(move, (keep) => {
+      if (keep) commit({ type: "dockSize", side, size: last });
       setLiveSize(null);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    });
   };
 
   // Drag a divider: how the two panels either side of it share their room.
@@ -338,14 +356,10 @@ export function DockArea({ side }) {
       last = { [a.kind]: wa, [b.kind]: wb };
       setLiveWeights(last);
     };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      if (last) commit({ type: "weights", side, weights: last });
+    track(move, (keep) => {
+      if (keep && last) commit({ type: "weights", side, weights: last });
       setLiveWeights(null);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    });
   };
 
   const edge = { left: "border-r", right: "border-l", top: "border-b", bottom: "border-t" }[side];

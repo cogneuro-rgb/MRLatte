@@ -103,7 +103,7 @@ export function useAtlasManager() {
  * Aliases exist because the canonical ids changed in the atlas revamp
  * (ho_cort -> harvard_oxford_cort, hcp1065 -> hcp1065_tracts, visfAtlas ->
  * visfatlas). Saved workspaces, layerLabelAtlas maps and
- * OneClickSummaryPanel's defaults still carry the old ids.
+ * ReportPanel's defaults still carry the old ids.
  */
 export function useResolveAtlas() {
   const { atlases } = useAtlases();

@@ -590,6 +590,9 @@ code,
 .splash-ok {
     color: var(--sp-ok);
 }
+.splash-fail {
+    color: var(--sp-ac);
+}
 
 /* Niivue canvas should fill its parent */
 canvas.niivue-canvas {

@@ -3,15 +3,13 @@ import {
   AlignVerticalSpaceAround, Box, Brush, Check, Eraser, Expand, FileText, Layers, Pencil, PencilRuler, Redo2, Save, Scissors,
   ScanEye, ShieldCheck, Shrink, Sigma, Square, Undo2, Waves,
 } from "lucide-react";
+import { PEN_COLOURS } from "@/lib/penColours";
 
 // The task toolbar's task sets (Preferences ▸ Sidebar ▸ Panels ▸ Task toolbar).
 // Nothing here is new behaviour: each button presses the control the sidebar
 // already has (by its test id), or calls the handler Dashboard gives the same
 // button, so the two can never disagree. State shown here (the pen in use, what
 // can be undone) comes from the same panel.
-
-// The drawing panel's six label colours (DrawingPanel PEN_COLOURS).
-const PEN_COLOURS = ["#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#00FFFF", "#FF00FF"];
 
 /** Press a control the sidebar renders (a disabled one ignores the click). */
 export function press(testId, { reveal = false } = {}) {

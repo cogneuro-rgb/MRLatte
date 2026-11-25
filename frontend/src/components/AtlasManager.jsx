@@ -2,11 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner";
 import { Download, Layers, Loader2, Plus, RefreshCw, Scissors, Trash2, X } from "lucide-react";
 import {
-  deriveLeftRight, formatBytes, installFromCatalog, patchAtlas, pollAtlasJob, removeAtlas,
+  deriveLeftRight, installFromCatalog, patchAtlas, pollAtlasJob, removeAtlas,
 } from "@/lib/atlasApi";
 import { useAtlases } from "@/hooks/use-atlases";
 import { useModules } from "@/hooks/use-modules";
-import { moduleStatus } from "@/lib/modules";
+import { formatBytes, moduleStatus } from "@/lib/modules";
 import { ModuleRow, deferRemoval, useModuleActions } from "@/components/ModuleStore";
 import AtlasImportWizard from "@/components/AtlasImportWizard";
 

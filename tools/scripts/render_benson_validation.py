@@ -1,7 +1,8 @@
 """
 Create a visual side-by-side comparison between the source surface .mgz
 files (rendered on fsaverage inflated) and our generated MNI152 volumes
-(rendered as axial slices). Saves PNGs to /app/scripts/validation_plots/.
+(rendered as axial slices). Saves PNGs to validation_plots/ next to this
+script, where the backend reads them (deps.VALIDATION_DIR).
 Useful for visually confirming that the projected atlas matches Benson 2014.
 """
 import os
@@ -15,7 +16,7 @@ from nilearn.plotting import plot_surf, plot_stat_map, plot_roi
 from nilearn.image import math_img
 
 ATLAS_DIR = "data/modules/atlases"
-OUT_DIR = "/app/scripts/validation_plots"
+OUT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "validation_plots")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 fs = fetch_surf_fsaverage("fsaverage")

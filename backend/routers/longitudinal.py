@@ -24,10 +24,10 @@ async def longitudinal_register(
         shutil.rmtree(workdir, ignore_errors=True)
 
     try:
-        bpath = workdir / (os.path.basename(baseline.filename or "baseline.nii.gz"))
-        fpath = workdir / (os.path.basename(followup.filename or "followup.nii.gz"))
-        bpath.write_bytes(await baseline.read())
-        fpath.write_bytes(await followup.read())
+        # Fixed stems: two uploads with the same name used to overwrite each
+        # other, and a name like difference.nii.gz collided with the output.
+        bpath = await run_in_threadpool(save_upload_nifti, baseline, workdir, "baseline")
+        fpath = await run_in_threadpool(save_upload_nifti, followup, workdir, "followup")
         out_path = workdir / "difference.nii.gz"
         metrics = await run_in_threadpool(
             _run_worker_json, LONGITUDINAL_WORKER_SCRIPT,

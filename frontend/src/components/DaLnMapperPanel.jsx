@@ -22,7 +22,7 @@ import { RunningIndicator } from "@/components/RunningIndicator";
 import { useJobPoll } from "@/hooks/useJobPoll";
 import { buildStageSteps } from "@/lib/jobStages";
 import { toast } from "sonner";
-import { MAX_DEFAULT_NAME_LEN, stripNiftiExt, truncateName } from "@/lib/nameUtils";
+import { stripNiftiExt, truncateName } from "@/lib/nameUtils";
 
 const FILE_LABELS = {
   spec_net: "specificity net",
@@ -140,7 +140,7 @@ export const DaLnMapperPanel = ({
   // panel left "Compute Network Map" greyed out until the user ALSO picked
   // that same (often only) lesion from a dropdown that defaults to the
   // "— or pick loaded lesion —" placeholder — it read as "LNM is broken".
-  // OneClickSummaryPanel already resolves its lesion this way
+  // ReportPanel already resolves its lesion this way
   // (`selLesionId || lesionLayers[0]?.id`); this matches it.
   const effLesionId = selLesionId || lesionLayers[0]?.id || "";
 
@@ -339,7 +339,7 @@ export const DaLnMapperPanel = ({
   };
 
   // ── Poll the running LNM job (hooks/useJobPoll.js) ──────────────────────────
-  // Mirrors OneClickSummaryPanel's poll loop. The compute is unchanged — it
+  // Mirrors ReportPanel's poll loop. The compute is unchanged — it
   // runs as a background job now, so we poll status.json for a progress bar
   // (the permutation phase fills 0→100%), then consume the final worker result
   // (status.result) exactly as the old single-await did.

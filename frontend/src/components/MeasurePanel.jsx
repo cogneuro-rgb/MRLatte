@@ -3,8 +3,7 @@ import { Ruler, Move3d, AlignVerticalSpaceAround, Box, Crosshair, Plus, Trash2, 
 import { distanceMM, angleDeg, lesionMaxDiameter, lesionVolume, midlineShift, maskIntensityStats } from "@/lib/measure";
 import { saveBinaryFile } from "@/lib/workspace";
 import { toast } from "sonner";
-import { SectionLabel } from "@/components/ui/SectionLabel";
-import { ghostBtnCls, panelSelectCls, primaryBtnCls } from "@/lib/buttonVariants";
+import { ghostBtnCls, panelSelectCls } from "@/lib/buttonVariants";
 
 // Quotes a CSV field per RFC 4180 (wraps in quotes, doubling any embedded
 // quotes) whenever it contains a comma, quote, or newline.

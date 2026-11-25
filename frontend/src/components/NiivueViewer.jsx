@@ -1,19 +1,16 @@
 import React, { useEffect, useRef, useState, useImperativeHandle, forwardRef } from "react";
-import { Niivue, NVMesh, NVImage, SLICE_TYPE, MULTIPLANAR_TYPE, SHOW_RENDER, PEN_TYPE, DRAG_MODE, NVUtilities } from "@niivue/niivue";
+import { Niivue, SLICE_TYPE, MULTIPLANAR_TYPE, SHOW_RENDER, DRAG_MODE } from "@niivue/niivue";
 import { toast } from "sonner";
 import { VISFATLAS_COLORMAP } from "@/lib/visfAtlasColormap";
-import { interpolateSlices, computeErasedFootprint, planeGeom, extractSliceMask } from "@/lib/drawInterpolate";
+import { computeErasedFootprint, planeGeom, extractSliceMask } from "@/lib/drawInterpolate";
 import { DrawHistory, rleEncode, rleDecode } from "@/lib/drawHistory";
-import { histogram as computeHistogram } from "@/lib/volumeAnalysis";
-import { thresholdedVolume } from "@/lib/measure";
 import { installTractRenderer, uninstallTractRenderer } from "@/lib/gl/tractRenderer";
 import { DEFAULT_TRACT_RENDER, sliderToThicknessMM } from "@/lib/gl/tractSettings";
 import { installVolumeClipPass, uninstallVolumeClipPass } from "@/lib/gl/volumeClip";
 import { installCustomRenderShader, uninstallCustomRenderShader } from "@/lib/gl/volumeRenderShader";
 import { installSliceBackgroundShader, setSliceBackgroundClip, uninstallSliceBackgroundShader } from "@/lib/gl/sliceBackgroundShader";
 import { MULTIPLANAR_GRID_LAYOUT } from "@/lib/viewer/layoutConstants";
-import { applyThresholdColormap, isContinuousOverlay, computeHasZeroVoxels, fixGlobalMinMax } from "@/lib/viewer/colormapUtils";
-import { applyFiberScalarColor, MEASURE_COLORS_RGB, MEASURE_NBANDS, appendSphere, appendCylinder } from "@/lib/viewer/meshGeometry";
+import { MEASURE_COLORS_RGB, MEASURE_NBANDS } from "@/lib/viewer/meshGeometry";
 import { buildViewerContext } from "@/lib/viewer/context";
 import { createMeshApi } from "@/lib/viewer/meshApi";
 import { createNavigationApi } from "@/lib/viewer/navigation";
@@ -54,6 +51,9 @@ const NiivueViewer = forwardRef(function NiivueViewer(
   const [previewBadge, setPreviewBadge] = useState(null); // {left,top} CSS px | null
   const nvRef = useRef(null);
   const [loaded, setLoaded] = useState(false);
+  // Why the first base-volume load failed (null while loading or loaded).
+  // Without it the loading overlay below stayed up forever on a failure.
+  const [loadError, setLoadError] = useState(null);
   // Stable refs to track volumes by our application id
   const volumeMap = useRef(new Map()); // id -> NVImage
   const meshMap = useRef(new Map());   // id -> mesh
@@ -573,7 +573,7 @@ const NiivueViewer = forwardRef(function NiivueViewer(
   // the SAME local names (isTrue3DTool, applyZoomFactor, etc.) the call sites
   // below always used — only where they're defined moved into lib/viewer/,
   // not how or where they're called.
-  const { isTrue3DTool, mmAtCanvasXY, hitTestPenTarget, rasterizeSphere, brushRadiusMM, stampSphereAlongPath, rasterize2DCircle, stamp2DCircleAlongPath } =
+  const { isTrue3DTool, mmAtCanvasXY, hitTestPenTarget, rasterizeSphere, brushRadiusMM, stampSphereAlongPath, stamp2DCircleAlongPath } =
     createPointerMath(ctxRef.current);
   const { applyZoomFactor, resetAllZoom } = createZoomMath(ctxRef.current, { setSingleFillZoom, scheduleRedraw });
 
@@ -666,6 +666,9 @@ const NiivueViewer = forwardRef(function NiivueViewer(
       colorbarHeight: 0,
       clipPlaneColor: [0, 0, 0, 0],
       sliceType: SLICE_TYPE.MULTIPLANAR,
+      // The overlay at the bottom of this component is the only loading
+      // indicator; niivue's own canvas text drew underneath it.
+      loadingText: "",
     });
 
     // Right-drag zooms the 2D views. NiiVue has no 2D drag-zoom mode
@@ -1733,6 +1736,7 @@ const NiivueViewer = forwardRef(function NiivueViewer(
       })
       .catch((err) => {
         toast.error("Failed to load base volume", { description: err?.message });
+        setLoadError(err?.message || "Unknown error");
         onError?.(err);
       });
 
@@ -2547,7 +2551,18 @@ const NiivueViewer = forwardRef(function NiivueViewer(
           }}
         />
       )}
-      {!loaded && (
+      {!loaded && loadError && (
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none" data-testid="base-load-error">
+          <div className="flex max-w-[320px] flex-col items-center gap-1.5 px-4 text-center">
+            <div className="text-[13px] text-[#F3EFE8]">Couldn't load {baseVolume.name || "the base volume"}</div>
+            <div className="font-mono text-[11px] text-[#8C857B]">{loadError}</div>
+            <div className="text-[12px] text-[#8C857B]">
+              Check that the backend is running, then reload — or open another scan from Base volume.
+            </div>
+          </div>
+        </div>
+      )}
+      {!loaded && !loadError && (
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
           <div className="flex flex-col items-center gap-3">
             <div className="h-1 w-32 overflow-hidden rounded-full bg-[#2A2825]">

@@ -9,9 +9,6 @@ neither.
 """
 from __future__ import annotations
 
-from pathlib import Path
-
-import atlas_labels
 import atlas_validate
 
 # Voxels sitting exactly on x = 0 have no side. They go to the right, which is
@@ -227,16 +224,3 @@ def apply_centroids(regions, stats):
         if s:
             r["centroidMM"] = s["centroidMM"]
     return regions
-
-
-def write_atlas(folder, atlas_id, img, regions):
-    """Write <id>.nii.gz + <id>.labels.json into `folder`. Returns the paths."""
-    import nibabel as nib
-
-    folder = Path(folder)
-    folder.mkdir(parents=True, exist_ok=True)
-    vol = folder / ("%s.nii.gz" % atlas_id)
-    lab = folder / ("%s.labels.json" % atlas_id)
-    nib.save(img, str(vol))
-    atlas_labels.write_labels(lab, regions)
-    return vol, lab

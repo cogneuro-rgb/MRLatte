@@ -12,7 +12,7 @@
 // with status 200, so a missing atlas "succeeds" and NiiVue then chokes parsing
 // the app shell as a NIfTI. /api/* returns real JSON 404s.
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
+import { apiBase } from "@/lib/apiBase";
 
 async function call(path, options) {
   const r = await fetch(`${apiBase}/api/atlases${path}`, options);
@@ -51,8 +51,6 @@ export async function fetchAtlases() {
     return { ok: false, reason: e.message, atlases: [], catalog: [] };
   }
 }
-
-export const fetchAtlasLabels = (id) => call(`/${encodeURIComponent(id)}/labels`);
 
 export const patchAtlas = (id, fields) =>
   call(`/${encodeURIComponent(id)}`, json("PATCH", fields));
@@ -106,16 +104,3 @@ export async function pollAtlasJob(jobId, onProgress, { intervalMs = 700, timeou
   }
 }
 
-/** Human-readable byte size. Mirrors lib/modules.formatBytes. */
-export function formatBytes(n) {
-  const v = Number(n);
-  if (!Number.isFinite(v) || v <= 0) return "unknown size";
-  if (v < 1024) return `${Math.round(v)} B`;
-  const units = ["KB", "MB", "GB", "TB"];
-  let out = v;
-  for (let i = 0; i < units.length; i += 1) {
-    out /= 1024;
-    if (out < 1024 || i === units.length - 1) return `${out.toFixed(out < 10 ? 1 : 0)} ${units[i]}`;
-  }
-  return `${v} B`;
-}

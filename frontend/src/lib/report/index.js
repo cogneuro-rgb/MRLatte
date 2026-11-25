@@ -19,7 +19,7 @@ const pct = (v) => `${Math.round(v)}%`;
 /** The lead, as plain text: a few short sentences — size and place, the main
  * regions, and (when they ran) the visual field, the tracts and the network.
  * The tables below carry the detail. Also the PDF export's opening paragraph
- * (LesionReportPanel). Null with nothing to say. */
+ * (ReportPanel). Null with nothing to say. */
 export function glanceText(model, { retinotopyFindings, retino, tractModel, lnmResult } = {}) {
   const out = [];
   const v = model?.volume;
@@ -129,7 +129,7 @@ export function buildReport(kind, data) {
  * Compose the One-Click Summary report from whatever sub-results a run
  * produced (item 103: "an overall report with submodules used elsewhere") —
  * a thin orchestrator around the SAME section builders, driven by
- * OneClickSummaryPanel (which receives dissect/lnm info + asset URLs from the
+ * ReportPanel (which receives dissect/lnm info + asset URLs from the
  * backend). Any stage that didn't run (or wasn't requested) is simply omitted.
  *
  * @param {object} data

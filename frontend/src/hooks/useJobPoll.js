@@ -36,16 +36,27 @@ export function useJobPoll({ statusFn, cancelFn, intervalMs = 1500, onCancelled,
   const [job, setJob] = useState(null);
   const [cancelling, setCancelling] = useState(false);
   const pollRef = useRef(null);
+  // The poll starts once per job, but the callbacks must be the caller's
+  // latest: a job outlives renders, and its onDone reads state from them.
+  const latest = useRef(null);
+  latest.current = { statusFn, onCancelled, onError, onDone, keepDoneState, notifyLabel };
 
   useEffect(() => {
     if (!job?.jobId || job.done) return;
     let cancelled = false;
+    let inFlight = false;   // a slow status call must not overlap the next tick
+    let finished = false;   // ...nor let two ticks both act on "done"
     const tick = async () => {
+      if (inFlight || finished) return;
+      inFlight = true;
       try {
-        const s = await statusFn(job.jobId);
+        const s = await latest.current.statusFn(job.jobId);
         if (cancelled) return;
+        // Read after the await: the panel may have re-rendered meanwhile.
+        const { onCancelled, onError, onDone, keepDoneState, notifyLabel } = latest.current;
         setJob((prev) => (prev ? { ...prev, ...s } : prev));
         if (!s.done) return;
+        finished = true;
         clearInterval(pollRef.current);
         if (s.stage === "cancelled") {
           onCancelled?.(s, job);
@@ -66,6 +77,8 @@ export function useJobPoll({ statusFn, cancelFn, intervalMs = 1500, onCancelled,
         }
       } catch (_e) {
         // transient poll error — keep trying until the interval is cleared
+      } finally {
+        inFlight = false;
       }
     };
     pollRef.current = setInterval(tick, intervalMs);
@@ -81,7 +94,7 @@ export function useJobPoll({ statusFn, cancelFn, intervalMs = 1500, onCancelled,
     setCancelling(true);
     try {
       await cancelFn(job.jobId);
-      onCancelled?.(null, job);
+      latest.current.onCancelled?.(null, job);
     } catch (e) {
       toast.error("Failed to cancel", { description: e?.message });
     } finally {

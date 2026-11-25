@@ -1,7 +1,7 @@
 // Longitudinal comparison. Registration runs server-side (SimpleITK); the
 // backend returns a signed difference NIfTI plus change metrics in headers.
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
+import { apiBase } from "@/lib/apiBase";
 
 // "ok" | "module-missing" (backend up, SimpleITK not installed — the standard
 // build installs it on demand as the longitudinal-simpleitk module) |

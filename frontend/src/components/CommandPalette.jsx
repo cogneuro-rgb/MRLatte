@@ -65,7 +65,8 @@ export function CommandPalette({ open, onClose, commands }) {
               className={`flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-[13px] ${i === at ? "bg-panel-active text-foreground" : "text-muted-foreground"}`}
               data-testid={`command-${c.id}`}>
               <span className="min-w-0 flex-1 truncate">{c.title}</span>
-              <span className="cap text-subtle">{c.group}</span>
+              {/* Most rows are commands; only sections and presets need a tag. */}
+              {c.group !== "Command" && <span className="cap text-subtle">{c.group}</span>}
               {c.keys && <kbd className="rounded border border-border px-1.5 font-mono text-[11px] text-subtle">{c.keys}</kbd>}
             </li>
           ))}

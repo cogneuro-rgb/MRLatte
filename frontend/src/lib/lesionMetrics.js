@@ -5,8 +5,7 @@
 // conventions of lib/summary.js and lib/lesions.js.
 
 import { useEffect, useState } from "react";
-
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
+import { apiBase } from "@/lib/apiBase";
 
 /** Carries the HTTP status so callers can tell 503 (engine unavailable) from
  * a 4xx caller error (bad/empty lesion, unknown atlas) from a 5xx environment
@@ -259,9 +258,9 @@ export function setDevEngineOverride(next) {
 
 /**
  * React hook for the dev-engine toggle. A module-level pub/sub (not just
- * useState) so the OverlapPanel and LesionReportPanel instances mounted
- * side-by-side under the same lesion (LesionMasksSection's renderLayerExtra)
- * stay in sync when either one flips the switch — a plain per-component
+ * useState) so OverlapPanel (under each lesion, LesionMasksSection's
+ * renderLayerExtra) and ReportPanel stay in sync when either one flips the
+ * switch — a plain per-component
  * useState would only update the component that changed it.
  */
 export function useLesionEngineDevOverride() {

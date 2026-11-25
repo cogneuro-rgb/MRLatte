@@ -13,7 +13,7 @@
     "build": "craco build && node ../tools/build/staged-frontend.js stamp",
     "check:staged": "node ../tools/build/staged-frontend.js check",
     "test": "craco test",
-    "electron:dev": "cross-env MRLATTE_DEV=1 wait-on http://localhost:3000 && electron .",
+    "electron:dev": "wait-on http://localhost:3000 && cross-env MRLATTE_DEV=1 electron .",
     "electron:start": "concurrently -k \"craco start\" \"yarn electron:dev\"",
     "electron:build": "yarn build && yarn check:staged && electron-builder",
     "dist:win": "yarn build && yarn check:staged && electron-builder --win --x64",
@@ -44,8 +44,6 @@
   "devDependencies": {
     "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
     "@craco/craco": "^7.1.0",
-    "@emergentbase/visual-edits": "https://assets.emergent.sh/npm/emergentbase-visual-edits-1.0.8.tgz",
-    "@eslint/js": "9.23.0",
     "@fontsource/instrument-sans": "5",
     "@fontsource/jetbrains-mono": "5",
     "@niivue/niivue": "^0.68.2",
@@ -74,7 +72,6 @@
     "sonner": "^2.0.3",
     "tailwind-merge": "^3.2.0",
     "tailwindcss": "^3.4.17",
-    "tailwindcss-animate": "^1.0.7",
     "wait-on": "^9.0.10"
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e",

@@ -11,7 +11,14 @@ import { useState, useEffect } from "react";
 export function useModuleAvailable(checkFn) {
   const [available, setAvailable] = useState(null);
   useEffect(() => {
-    checkFn().then((info) => setAvailable(info?.ok ? true : (info || false)));
+    let live = true;
+    // A check that rejects counts as unavailable — otherwise the panel stayed
+    // on "loading" for good.
+    Promise.resolve()
+      .then(checkFn)
+      .then((info) => { if (live) setAvailable(info?.ok ? true : (info || false)); })
+      .catch(() => { if (live) setAvailable(false); });
+    return () => { live = false; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return available;
 }

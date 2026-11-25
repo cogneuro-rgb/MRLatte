@@ -1,4 +1,5 @@
 import { getPref } from "@/lib/preferences";
+import { downloadBlob } from "@/lib/download";
 /**
  * Save a PNG of the scene.
  *
@@ -97,17 +98,7 @@ export function createScreenshotApi(ctx, ensureStill) {
               return;
             } catch (_e) { /* fall back to the download below */ }
           }
-          const url = URL.createObjectURL(blob);
-          try {
-            const a = document.createElement("a");
-            a.href = url;
-            a.download = "mrlatte-scene.png";
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-          } finally {
-            URL.revokeObjectURL(url);
-          }
+          downloadBlob(blob, "mrlatte-scene.png");
           opts.onSaved?.({ thumb, filePath: null });
         }, "image/png");
       } catch (_e) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check } from "lucide-react";
+import { Check, X } from "lucide-react";
 import copheLogo from "@/assets/cophe-logo.jpg";
 
 const CLIMB_MS = 900; // bar 0% -> 90%
@@ -16,7 +16,7 @@ const FADE_MS = 200; // Reduce Motion: the whole splash fades out instead of wip
 const reducedMotion = () => !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 // `steps`: what startup is doing, shown under the bar — [{ label, state }]
-// with state "done" | "active" | "pending". Continues the status line of
+// with state "done" | "failed" | "active" | "pending". Continues the status line of
 // Electron's first loading page (public/electron.js loadingHtml), which shows
 // the analysis engine starting before this page exists.
 export default function SplashScreen({ ready, steps = [] }) {
@@ -172,6 +172,7 @@ export default function SplashScreen({ ready, steps = [] }) {
                 >
                   <span className="grid h-4 w-4 shrink-0 place-items-center">
                     {s.state === "done" ? <Check size={14} strokeWidth={2.2} className="splash-ok" />
+                      : s.state === "failed" ? <X size={13} strokeWidth={2.4} className="splash-fail" />
                       : s.state === "active" ? <span className="splash-active h-2 w-2 rounded-full" />
                       : <span className="splash-pending h-1.5 w-1.5 rounded-full" />}
                   </span>

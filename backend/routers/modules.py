@@ -936,27 +936,37 @@ def _install_from_dir(entry: dict, src: Path, items: list) -> list:
 
 # === Ledger ===================================================================
 
+# Every ledger change is read-modify-write, from install threads and request
+# handlers at once: without this, two concurrent installs/removals lose a row.
+_LEDGER_LOCK = threading.RLock()
+
+
+def _update_ledger(change):
+    """Apply change(ledger) under the lock and write it back atomically.
+    `change` returns False to skip the write (nothing changed)."""
+    with _LEDGER_LOCK:
+        ledger = _load_ledger()
+        if change(ledger) is False:
+            return
+        _atomic_json(_ledger_path(), {"schemaVersion": 1, "modules": ledger})
+
+
 def _write_ledger(module_id: str, entry: dict, files: list, verified: bool):
     """Record a successful install. Written atomically (tmp + os.replace) so a
     concurrent reader never sees a partial ledger."""
-    path = _ledger_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    ledger = _load_ledger()
-    ledger[module_id] = {
-        "id": module_id,
-        "version": entry.get("version"),
-        "verified": bool(verified),
-        "installedAt": datetime.now(timezone.utc).isoformat(),
-        "files": files,
-    }
-    _atomic_json(path, {"schemaVersion": 1, "modules": ledger})
+    def change(ledger):
+        ledger[module_id] = {
+            "id": module_id,
+            "version": entry.get("version"),
+            "verified": bool(verified),
+            "installedAt": datetime.now(timezone.utc).isoformat(),
+            "files": files,
+        }
+    _update_ledger(change)
 
 
 def _drop_ledger(module_id: str):
-    ledger = _load_ledger()
-    if ledger.pop(module_id, None) is None:
-        return
-    _atomic_json(_ledger_path(), {"schemaVersion": 1, "modules": ledger})
+    _update_ledger(lambda ledger: ledger.pop(module_id, None) is not None)
 
 
 def _atomic_json(path: Path, payload: dict):
@@ -1208,7 +1218,7 @@ async def sideload_module(module_id: str, file: UploadFile = File(...)):
             "error": "archive rejected: it would write outside the module root",
             "reason": str(e),
         })
-    snap = module_snapshot()
+    snap = await run_in_threadpool(module_snapshot)
     return {
         "ok": True,
         "id": module_id,
@@ -1321,7 +1331,7 @@ async def slot_install(module_id: str, req: SlotInstallRequest):
             "reason": str(e),
         })
 
-    snap = module_snapshot()
+    snap = await run_in_threadpool(module_snapshot)
     return {
         "ok": True,
         "id": module_id,
@@ -1342,20 +1352,18 @@ def _write_slot_ledger(module_id: str, entry: dict, mode: str,
     a slot is validated structurally, never hashed, and claiming otherwise would
     put an unearned hash claim in the ledger.
     """
-    path = _ledger_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    ledger = _load_ledger()
-    ledger[module_id] = {
-        "id": module_id,
-        "version": entry.get("version"),
-        "verified": False,
-        "installedAt": datetime.now(timezone.utc).isoformat(),
-        "files": files,
-        "slotMode": mode,
-        "slotPath": str(slot_path),
-        "slotRel": slot_rel,
-    }
-    _atomic_json(path, {"schemaVersion": 1, "modules": ledger})
+    def change(ledger):
+        ledger[module_id] = {
+            "id": module_id,
+            "version": entry.get("version"),
+            "verified": False,
+            "installedAt": datetime.now(timezone.utc).isoformat(),
+            "files": files,
+            "slotMode": mode,
+            "slotPath": str(slot_path),
+            "slotRel": slot_rel,
+        }
+    _update_ledger(change)
 
 
 def _remove_payload(path: Path) -> str:
@@ -1424,7 +1432,7 @@ async def _uninstall_slot(module_id: str, entry: dict):
 
     if record.get("slotMode") == "link":
         _drop_ledger(module_id)
-        snap = module_snapshot()
+        snap = await run_in_threadpool(module_snapshot)
         return {
             "ok": True,
             "id": module_id,
@@ -1472,7 +1480,7 @@ async def _uninstall_slot(module_id: str, entry: dict):
         return freed, removed, failed, disposition
 
     freed, removed, failed, disposition = await run_in_threadpool(_work)
-    snap = module_snapshot()
+    snap = await run_in_threadpool(module_snapshot)
     return {
         "ok": not failed,
         "id": module_id,
@@ -1671,7 +1679,7 @@ async def uninstall_module(module_id: str):
         return freed, removed, failed, disposition
 
     freed, removed, failed, disposition = await run_in_threadpool(_work)
-    snap = module_snapshot()
+    snap = await run_in_threadpool(module_snapshot)
     return {
         "ok": not failed,
         "id": module_id,
@@ -1738,24 +1746,40 @@ def _job_dir(job_id: str) -> Path:
     return _jobs_root() / job_id
 
 
-def _set_job(job_id: str, /, **fields):
+# status.json is read-modify-written by the install thread and by the cancel
+# endpoint; one lock keeps a late write from undoing the other's.
+_STATUS_LOCK = threading.RLock()
+
+
+def _set_job(job_id: str, /, unless_done: bool = False, **fields):
     """Merge `fields` into the job's status.json. Atomic (tmp + os.replace) so
     the poller never reads a half-written file — same pattern as
-    worker_common.make_set_status and the summary/dissect jobs."""
-    d = _jobs_root() / job_id
-    path = d / "status.json"
-    current = {}
+    worker_common.make_set_status and the summary/dissect jobs. With
+    unless_done, a job that has already finished is left as it is."""
+    path = _jobs_root() / job_id / "status.json"
+    with _STATUS_LOCK:
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            current = {}
+        if unless_done and current.get("done"):
+            return current
+        current.update(fields)
+        current["updatedAt"] = time.time()
+        try:
+            _atomic_json(path, current)
+        except OSError:
+            logger.warning("module job %s: could not write status", job_id)
+        return current
+
+
+def _job_done(job_id: str) -> bool:
+    """Has the job finished? A job with no readable status counts as finished."""
     try:
-        current = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        current = {}
-    current.update(fields)
-    current["updatedAt"] = time.time()
-    try:
-        _atomic_json(path, current)
-    except OSError:
-        logger.warning("module job %s: could not write status", job_id)
-    return current
+        return bool(json.loads((_jobs_root() / job_id / "status.json")
+                               .read_text(encoding="utf-8")).get("done"))
+    except (OSError, ValueError):
+        return True
 
 
 def _cancelled(job_id: str) -> bool:
@@ -2079,12 +2103,11 @@ async def _uninstall_python_module(module_id: str, entry: dict):
     # mark it: off the import path now (new workers stop seeing it), removed
     # when MRLatte next starts (finish_pending_removals). Still one click.
     if _loaded_from(target):
-        ledger = _load_ledger()
-        ledger[module_id] = {**ledger[module_id], "pendingRemoval": True}
-        _atomic_json(_ledger_path(), {"schemaVersion": 1, "modules": ledger})
+        _update_ledger(lambda ledger: ledger.__setitem__(
+            module_id, {**ledger[module_id], "pendingRemoval": True}))
         if str(target) in sys.path:
             sys.path.remove(str(target))
-        snap = module_snapshot()
+        snap = await run_in_threadpool(module_snapshot)
         return {"ok": True, "id": module_id, "disposition": "on-restart", "removed": [],
                 "failed": [],
                 "message": "In use this session: it will be removed the next time MRLatte starts.",
@@ -2106,7 +2129,7 @@ async def _uninstall_python_module(module_id: str, entry: dict):
         return size, disposition
 
     freed, disposition = await run_in_threadpool(_work)
-    snap = module_snapshot()
+    snap = await run_in_threadpool(module_snapshot)
     return {"ok": True, "id": module_id, "disposition": disposition, "removed": [str(target)],
             "failed": [], "bytesFreed": freed, "bytesFreedHuman": human_bytes(freed),
             "module": module_by_id(module_id, snap), "capabilities": snap["capabilities"]}
@@ -2174,12 +2197,18 @@ async def install_module(module_id: str, body: Optional[InstallRequest] = None):
     # sha256 for is refused at request time, not hundreds of MB later.
     _require_hashes(_plan_or_400(entry))
     job_id = str(uuid.uuid4())
+    # One install per module at a time (python packages have _PY_INSTALLING):
+    # two would write the same .part files. Checked and reserved in one step.
+    with _JOB_LOCK:
+        running = _JOB_BY_MODULE.get(module_id)
+        if running and not _job_done(running):
+            raise HTTPException(status_code=409,
+                                detail=f"'{module_id}' is already being installed")
+        _JOB_BY_MODULE[module_id] = job_id
     (_jobs_root() / job_id).mkdir(parents=True, exist_ok=True)
     _set_job(job_id, job_id=job_id, module=module_id, url=url, stage="queued",
              progress=0.0, bytes_done=0, bytes_total=entry.get("bytes") or 0,
              done=False, error=None, startedAt=time.time())
-    with _JOB_LOCK:
-        _JOB_BY_MODULE[module_id] = job_id
     threading.Thread(target=_run_install_job,
                      args=(job_id, module_id, entry, url, src),
                      name=f"module-install-{module_id}", daemon=True).start()
@@ -2218,5 +2247,8 @@ async def cancel_module_job(module_id: str, job_id: Optional[str] = None):
         pass
     with _JOB_LOCK:
         _JOB_CANCELLED.add(jid)
-    _set_job(jid, stage="cancelling")
+    # Re-checked under the status lock: the job may have finished since the
+    # read above, and "cancelling" must not overwrite its final state.
+    if _set_job(jid, unless_done=True, stage="cancelling").get("stage") != "cancelling":
+        raise HTTPException(status_code=409, detail=f"job {jid} has already finished")
     return {"ok": True, "id": module_id, "job_id": jid}

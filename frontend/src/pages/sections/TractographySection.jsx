@@ -5,7 +5,6 @@ import FileUploader from "@/components/FileUploader";
 import { Slider } from "@/components/ui/slider";
 import { EditableNumber } from "@/components/ui/editable-number";
 import { ToggleButton } from "@/components/ui/toggle-button";
-import { extractBaseName } from "@/lib/utils";
 import { serialUpload } from "@/lib/uploadUtils";
 import { tractResultUrl } from "@/lib/tractDissection";
 import { DEFAULT_TRACT_RENDER } from "@/lib/gl/tractSettings";

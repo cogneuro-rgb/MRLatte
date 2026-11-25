@@ -10,7 +10,7 @@
 // NIfTI. /api/* paths do return real JSON 404s, which is why this endpoint is
 // safe to probe.
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
+import { apiBase } from "@/lib/apiBase";
 
 /**
  * @returns {Promise<{

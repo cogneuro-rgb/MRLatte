@@ -88,6 +88,7 @@ export function useQuickOpenFile({
     if (phase1StartedRef.current) return;
     phase1StartedRef.current = true;
     (async () => {
+      let createdUrl = null; // the base's blob URL, revoked if phase 1 fails after making it
       if (!window.mrlatte?.getPendingOpenFile) {
         resolvedRef.current = { kind: "none" };
         setInitialBaseVolume(BASE_VOLUME);
@@ -131,7 +132,7 @@ export function useQuickOpenFile({
             if (r) {
               base = {
                 file: new File([r.res.bytes], r.res.name),
-                blobUrl: URL.createObjectURL(new Blob([r.res.bytes])),
+                blobUrl: (createdUrl = URL.createObjectURL(new Blob([r.res.bytes]))),
                 filePath: pending.base.filePath,
                 kind: r.classified.kind,
               };
@@ -190,11 +191,14 @@ export function useQuickOpenFile({
 
         // base or timeseries: this file IS the viewer's first load — no
         // MNI152 fetch happens at all.
-        const blobUrl = URL.createObjectURL(new Blob([res.bytes]));
+        const blobUrl = (createdUrl = URL.createObjectURL(new Blob([res.bytes])));
         resolvedRef.current = { kind: classified.kind, file, blobUrl, filePath: pending.filePath };
         setInitialBaseVolume({ id: res.name, name: res.name, url: blobUrl, colormap: "gray", opacity: 1 });
       } catch (err) {
         console.error("[quick-open] phase 1 failed:", err);
+        // The base's blob (the whole scan, possibly hundreds of MB) was made
+        // before the failure and nothing will load it now.
+        if (createdUrl) URL.revokeObjectURL(createdUrl);
         resolvedRef.current = { kind: "error", title: "Quick-open failed", message: err?.message || String(err) };
         setInitialBaseVolume(BASE_VOLUME);
       }

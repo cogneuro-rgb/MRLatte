@@ -58,7 +58,7 @@ async def lnm_compute(
         shutil.rmtree(workdir, ignore_errors=True)
 
     try:
-        lesion_path = save_upload_nifti(file, workdir)
+        lesion_path = await run_in_threadpool(save_upload_nifti, file, workdir)
 
         config = {
             "lesion_path":     str(lesion_path),
@@ -100,15 +100,19 @@ async def lnm_compute(
                 detail="Lesion network mapping timed out (>15 min). "
                        "Try lowering nperm or switching to the z metric.")
 
+        # The worker's expected failure ({"error"} on stdout, exit 1) is the
+        # user's problem, not a crash: answer 422 with its own message.
+        expected = _worker_stdout_error(completed.stdout)
+        if expected:
+            _cleanup()
+            raise HTTPException(status_code=422, detail=expected)
+
         if completed.returncode != 0:
             err = completed.stderr.decode(errors="replace")[-1000:]
             _cleanup()
             raise HTTPException(status_code=500, detail=f"LNM worker failed: {err}")
 
         info = json.loads(completed.stdout.decode())
-        if "error" in info:
-            _cleanup()
-            raise HTTPException(status_code=422, detail=info["error"])
 
         _cleanup()
         return JSONResponse(content=info)
@@ -151,7 +155,7 @@ async def lnm_start(
     result_id = str(uuid.uuid4())
     job_dir   = LNM_JOBS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
-    lesion_path = save_upload_nifti(file, job_dir)
+    lesion_path = await run_in_threadpool(save_upload_nifti, file, job_dir)
 
     config = {
         "lesion_path":     str(lesion_path),

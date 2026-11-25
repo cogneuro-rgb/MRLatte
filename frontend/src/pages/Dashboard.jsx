@@ -1,13 +1,11 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react";
 import {
-  LayoutGrid, Box, Camera, Crosshair as CrosshairIcon, Activity, Scissors,
-  Eye, Layers, FlaskConical, PencilRuler, Database, Plus, Image as ImageIcon, Waypoints, Trash2,
-  RotateCcw, Columns3, Ruler, Save, FolderOpen,
-  GitCompareArrows, GitBranch, Loader2, AlertCircle, X, Target, Network, Download,
-  PanelLeftClose, PanelLeftOpen, PanelTopClose, PanelTopOpen,
-  Minimize2, Contrast, Move, Keyboard, ZoomIn, FileCode,
-  ChevronsDownUp, ChevronsUpDown, ChevronDown, Package, Pin, Pencil, GalleryHorizontal, Minus, AlertTriangle,
-  MoreHorizontal, SlidersHorizontal, Sun, Moon, Search, Maximize2, Settings, ChevronsLeft, ChevronsRight,
+  LayoutGrid, Box, Camera, Crosshair as CrosshairIcon, Activity, Scissors, PencilRuler, Plus,
+  Trash2, Columns3, Ruler, Save, FolderOpen, GitCompareArrows, GitBranch, X, Network,
+  PanelLeftClose, PanelLeftOpen, PanelTopClose, PanelTopOpen, Minimize2, Contrast, Move,
+  Keyboard, ZoomIn, ChevronsDownUp, ChevronsUpDown, ChevronDown, Package, Pin, Pencil,
+  GalleryHorizontal, Minus, AlertTriangle, MoreHorizontal, SlidersHorizontal, Sun, Moon,
+  Search, Maximize2, Settings, ChevronsLeft, ChevronsRight,
 } from "lucide-react";
 import NiivueViewer from "@/components/NiivueViewer";
 import { TransformPivotContext } from "@/components/OverlayTransformControls";
@@ -21,12 +19,8 @@ import SplashScreen from "@/components/SplashScreen";
 // inlines it, so it is on screen with the first paint and can't fail to load.
 // The full drawing (cophe-logo.jpg, 1558 px) stays for the loading screens.
 import copheLogo from "@/assets/cophe-mark-96.jpg";
-import LayerControl from "@/components/LayerControl";
-import LayerControlAdvanced from "@/components/LayerControlAdvanced";
 import ColorBarStack from "@/components/ColorBarStack";
 import FrameStepper from "@/components/FrameStepper";
-import FileUploader from "@/components/FileUploader";
-import { PolarAngleDisc, EccentricityBar, polarAngleDiscToDataURL } from "@/components/PolarAngleDisc";
 import { SidebarSection, SidebarGroup, SidebarSectionsContext, useSidebarSectionsController } from "@/components/SidebarSection";
 import { CrosshairInfo } from "@/components/CrosshairInfo";
 import { DrawingPanel } from "@/components/DrawingPanel";
@@ -57,7 +51,7 @@ import { showScreenshotToast } from "@/components/ScreenshotToast";
 import { NiftiHeaderDialog, NiftiHeaderContext } from "@/components/NiftiHeaderDialog";
 import { useLesionQcIdle } from "@/hooks/useLesionQcIdle";
 import { useClickOutside } from "@/hooks/use-click-outside";
-import { useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
+import { isTypingTarget, useKeyboardShortcuts } from "@/hooks/use-keyboard-shortcuts";
 import { useTheme } from "@/hooks/use-theme";
 import { lazyWithRetry } from "@/lib/lazyWithRetry";
 
@@ -103,14 +97,11 @@ import { VISFATLAS_NAV_MM } from "@/lib/visfAtlasColormap";
 import { lockedColorRange, robustRange } from "@/lib/volumeAnalysis";
 import { captureLayerStyle, rangesToReapply } from "@/lib/editCarryOver";
 import { measurementsToMarkers } from "@/lib/measure";
-import { tractResultUrl } from "@/lib/tractDissection";
 import {
   computeVoxelCounts, unionCounts, affectedSet, mergeRanges,
   classifyHemifield, buildSummary,
   computeVoxelCounts2D, unionGrids,
 } from "@/lib/retinotopyAnalysis";
-import { VisualFieldMap2D, visualFieldMap2DToDataURL, visualFieldMap2DDataURL } from "@/components/VisualFieldMap2D";
-import { dicomSeriesDownloadUrl } from "@/lib/dicom";
 import { normalizeTransform, isIdentityTransform, IDENTITY_TRANSFORM } from "@/lib/overlayTransform";
 import { fileWithAffine } from "@/lib/overlayBake";
 import { baseIsMniTemplateGrid } from "@/lib/mniGrid";
@@ -118,7 +109,7 @@ import { applyQcFix } from "@/lib/lesionQc";
 import { undoToastOptions } from "@/lib/undoToast";
 import { pushUndo, takeUndo } from "@/lib/appUndo";
 import {
-  WORKSPACE_VERSION, fileToBase64, base64ToFile, saveWorkspace, openWorkspace, saveBinaryFile,
+  fileToBase64, base64ToFile, saveWorkspace, openWorkspace, saveBinaryFile,
 } from "@/lib/workspace";
 import {
   MOSAIC_COUNT_MIN, MOSAIC_COUNT_MAX, MOSAIC_ROWS_MIN, MOSAIC_ROWS_MAX, MOSAIC_GAP_MIN, MOSAIC_GAP_MAX,
@@ -248,12 +239,16 @@ export default function Dashboard() {
   const bensonVfMap2dRef = useRef(null);
   const wmVfMap2dRef = useRef(null);
   const [viewerReady, setViewerReady] = useState(false);
+  // The viewer's first base load failed: the splash closes on that too (the
+  // viewer shows why) instead of waiting out its safety timeout.
+  const [baseLoadFailed, setBaseLoadFailed] = useState(false);
   // The toolbar docked as a vertical strip goes to two columns when its tools
   // don't fit (lib/toolbarCrowding.js). One ref callback for the app's life.
   const toolbarCrowdingRef = useRef(crowdingRef()).current;
   // Desktop app: the first window opened small for the loading screen; it
-  // grows to full size now (electron.js growToFull).
-  useEffect(() => { if (viewerReady) window.mrlatte?.appReady?.(); }, [viewerReady]);
+  // grows to full size now (electron.js growToFull) — also when the first base
+  // load failed, so the viewer's error shows instead of a small window for 20 s.
+  useEffect(() => { if (viewerReady || baseLoadFailed) window.mrlatte?.appReady?.(); }, [viewerReady, baseLoadFailed]);
   // Panel chrome: collapsing hides the sidebar/topbar visually (width/height
   // squeezed to 0 via CSS) but keeps their contents mounted, so section
   // open/closed state and in-progress panel inputs (measurements, drawing,
@@ -780,7 +775,6 @@ export default function Dashboard() {
   const [drawVersion, setDrawVersion] = useState(0);
   const [lesionPickerOpen, setLesionPickerOpen] = useState(false);
   const [bensonViewMode, setBensonViewMode] = useState("2d");
-  const [wmInlineViewMode, setWmInlineViewMode] = useState("2d");
 
   // ===== Standard atlases (from the registry) =====
   const { atlases: standardAtlases, refresh: refreshAtlases, reorder: reorderAtlases,
@@ -1029,25 +1023,6 @@ export default function Dashboard() {
       setCrosshairValues(valueRows);
     }, 40);
   }, [layerLabelAtlas, resolveAtlas]);
-
-  // Atlas lookup function for cluster table (returns region name at a peak voxel)
-  const atlasLabelLookup = useCallback((peakVox) => {
-    const nv = viewerRef.current?.getNiivue();
-    if (!nv) return null;
-    // pick first visible standard atlas
-    for (const a of standardAtlases) {
-      if (!atlasState[a.id]?.visible) continue;
-      const vol = nv.volumes.find((v) => v?.name === a.id);
-      if (!vol?.img || !vol?.dims) continue;
-      const [, nx, ny] = vol.dims;
-      const [i, j, k] = peakVox.map((n) => Math.round(n));
-      const idx = i + nx * (j + ny * k);
-      const val = Math.round(vol.img[idx] || 0);
-      const labels = atlasNamesRef.current[a.id];
-      if (labels?.[val]) return `${a.short || a.id}: ${labels[val]}`;
-    }
-    return null;
-  }, [atlasState, standardAtlases]);
 
   // ===== Retinotopy handlers =====
   const handleRetToggle = async (id) => {
@@ -2182,8 +2157,7 @@ export default function Dashboard() {
   useEffect(() => {
     const onKey = (e) => {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z") return;
-      const t = e.target;
-      if (t?.tagName === "INPUT" || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+      if (isTypingTarget(e.target)) return;
       if (drawingActiveRef.current) return;
       e.preventDefault();
       undoAppRef.current?.();
@@ -2420,12 +2394,14 @@ export default function Dashboard() {
 
   // ===== Keyboard shortcuts =====
   const shortcuts = useMemo(() => {
-    const cycleSlice = (step) => setSliceType((cur) => {
-      const idx = SLICE_MODES.findIndex((m) => m.id === cur);
-      const next = SLICE_MODES[(idx + step + SLICE_MODES.length) % SLICE_MODES.length];
+    // setAsymmetric outside the updater: updaters must be pure (React may run them twice).
+    const cycleSlice = (step) => {
       setAsymmetric(false);
-      return next.id;
-    });
+      setSliceType((cur) => {
+        const idx = SLICE_MODES.findIndex((m) => m.id === cur);
+        return SLICE_MODES[(idx + step + SLICE_MODES.length) % SLICE_MODES.length].id;
+      });
+    };
     // Axis for nv.moveCrosshairInVox: 0=sagittal(X), 1=coronal(Y), 2=axial(Z).
     // Single-view modes always step that view; the multiplanar grid steps
     // whichever view was last clicked or scrolled in (lastOrientationRef).
@@ -2896,12 +2872,13 @@ export default function Dashboard() {
   const splashSteps = useMemo(() => [
     { label: "Analysis engine started", state: "done" },
     { label: "Interface loaded", state: "done" },
-    { label: !viewerReady ? "Loading the brain template…"
+    { label: baseLoadFailed ? "Couldn't load the brain template"
+        : !viewerReady ? "Loading the brain template…"
         : baseLabel === NO_BASE.name ? "No brain template installed" : `Brain template ready (${baseLabel})`,
-      state: viewerReady ? "done" : "active" },
+      state: baseLoadFailed ? "failed" : viewerReady ? "done" : "active" },
     { label: modulesOk == null ? "Checking installed modules…" : modulesOk ? `Modules checked · ${(manifestModules || []).filter((m) => m.installed).length} installed` : "Modules: backend not answering", state: modulesOk == null ? "active" : "done" },
-    { label: viewerReady ? "Viewer ready" : "Preparing the viewer", state: viewerReady ? "done" : "pending" },
-  ], [viewerReady, baseLabel, modulesOk, manifestModules]);
+    { label: viewerReady || baseLoadFailed ? "Viewer ready" : "Preparing the viewer", state: viewerReady || baseLoadFailed ? "done" : "pending" },
+  ], [viewerReady, baseLoadFailed, baseLabel, modulesOk, manifestModules]);
 
   const colorLockCtx = useMemo(
     () => ({ isLocked: (id) => !!overlayMeta[id]?.colorLocked, setLocked: handleColorLockChange }),
@@ -3012,7 +2989,7 @@ export default function Dashboard() {
         <AppTitleBar baseName={baseLabel} onSearch={() => setShowPalette(true)} />
       )}
       <div className="relative flex min-h-0 w-full flex-1 overflow-hidden">
-      <SplashScreen ready={viewerReady} steps={splashSteps} />
+      <SplashScreen ready={viewerReady || baseLoadFailed} steps={splashSteps} />
       <ContextMenu menu={ctxMenu.menu} onClose={ctxMenu.close} />
       {/* ============ SIDEBAR ============ */}
       {/* Collapsing squeezes the width to 0 and clips overflow rather than
@@ -4005,6 +3982,7 @@ export default function Dashboard() {
               sliceType={sliceType}
               activeOrientation={activeOrientation}
               onReady={() => { setViewerReady(true); refreshBaseOverlayMeta(); }}
+              onError={() => setBaseLoadFailed(true)}
               onLocationChange={handleLocationChange}
               onDoubleClickSlice={handleDoubleClickSlice}
               onClipRotateDelta={handleClipRotateDelta}

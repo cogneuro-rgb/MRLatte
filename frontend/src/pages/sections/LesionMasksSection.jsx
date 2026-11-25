@@ -109,7 +109,7 @@ export function LesionMasksSection({
                 ensureAtlasRegions={ensureAtlasRegions}
                 ensureAtlasLoaded={ensureAtlasLoaded}
                 // lqtpy migration: resolves an uploaded lesion's cached File
-                // for the backend upload, same cache OneClickSummaryPanel
+                // for the backend upload, same cache ReportPanel
                 // already reads (falls back to the in-memory drawing).
                 userFileCache={userFileCache}
               />

@@ -28,16 +28,6 @@ export const ClusterPanel = ({ viewerRef, activationLayers, atlasOptions = [], a
     if (shownLayerId) viewerRef.current?.setOverlayColorbarVisible(shownLayerId, next);
   };
 
-  // Rescale niivue-normalized img values back to true physical units
-  // using vol.cal_min / vol.cal_max.
-  const rescaleValue = (vol, normalizedVal) => {
-    const cmn = vol?.cal_min;
-    const cmx = vol?.cal_max;
-    if (typeof cmn !== "number" || typeof cmx !== "number" || cmx === cmn) return normalizedVal;
-    // niivue often loads as 0..255 uint8; map back to physical range
-    return cmn + (normalizedVal / 255) * (cmx - cmn);
-  };
-
   // Look up the region at a cluster's peak in the chosen atlas, by the peak's
   // world position, so the map and the atlas needn't share a grid.
   const peakLabelLookup = (peakMM) => {
@@ -71,7 +61,6 @@ export const ClusterPanel = ({ viewerRef, activationLayers, atlasOptions = [], a
       let scaleBack = (v) => v;
       const cmn = vol.cal_min, cmx = vol.cal_max;
       if (typeof cmn === "number" && typeof cmx === "number" && cmx > cmn) {
-        const probe = vol.img[0] !== undefined ? Math.abs(vol.img[Math.floor(vol.img.length / 2)]) : 0;
         // Heuristic: if cal_max < 100 but img typically goes to ~255, it's normalized
         if (cmx < 100 && vol.img.length > 0) {
           // Compute a quick max

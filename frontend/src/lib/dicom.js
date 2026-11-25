@@ -2,26 +2,7 @@
 // conversion is delegated to the backend `dcm2niix` endpoint. The resulting
 // NIfTI is returned as a File and fed into the existing volume loaders.
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
-
-const DICOM_EXTS = [".dcm", ".ima", ".zip"];
-
-export function isDicomFile(file) {
-  const n = (file?.name || "").toLowerCase();
-  // Many DICOMs have no extension; treat extension-less files as candidates.
-  return DICOM_EXTS.some((e) => n.endsWith(e)) || !/\.[a-z0-9]+$/i.test(n);
-}
-
-export async function dicomConvertAvailable() {
-  try {
-    const r = await fetch(`${apiBase}/api/convert/dicom/available`);
-    if (!r.ok) return false;
-    const j = await r.json();
-    return !!j.available;
-  } catch {
-    return false;
-  }
-}
+import { apiBase } from "@/lib/apiBase";
 
 /**
  * Convert a DICOM folder (or .zip) via the backend. dcm2niix may emit multiple

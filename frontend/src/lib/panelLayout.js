@@ -1,7 +1,7 @@
 // Movable panels (Preferences > Panels, off by default). Pure logic only: where
 // each panel sits, per preset; which dock a drop lands on and where in it;
 // snapping and keeping a floating card inside the window. The drag itself is
-// components/Movable.jsx, the dock areas components/DockArea.jsx.
+// components/Movable.jsx, the dock areas DockArea in components/Movable.jsx.
 //
 // The model (owner, 10 Nov: "docks + snapping floats"):
 //   - four dock areas round the viewer (left, right, top, bottom). Panels in
@@ -24,8 +24,6 @@ export const PANEL_KINDS = ["inspector", "toolbar", "readout"];
 export const isSectionKind = (k) => SECTION_IDS.includes(k);
 const isKind = (k) => PANEL_KINDS.includes(k) || isSectionKind(k);
 export const SIDES = ["left", "right", "top", "bottom"];
-// Kept for the drop zones' order: the ones checked first win at corners.
-export const DOCKS = SIDES;
 export const HOME = { dock: "home" };
 // The toolbar's home is above the viewer, so "top" is home for it.
 const sidesFor = (kind) => (kind === "toolbar" ? ["left", "right", "bottom"] : SIDES);

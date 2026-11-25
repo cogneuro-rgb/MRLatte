@@ -3,7 +3,7 @@
 // isolated worker and returns stat-map/mask URLs, specificity results, and
 // atlas-labelled networks (Harvard-Oxford + Yeo-7).
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
+import { apiBase } from "@/lib/apiBase";
 
 export async function lnmAvailable() {
   try {

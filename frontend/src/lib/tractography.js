@@ -3,7 +3,7 @@
 // For oversized files we delegate to the backend, which subsamples the
 // streamlines and returns a smaller file the renderer can handle.
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
+import { apiBase } from "@/lib/apiBase";
 
 export async function tractSubsampleAvailable() {
   try {

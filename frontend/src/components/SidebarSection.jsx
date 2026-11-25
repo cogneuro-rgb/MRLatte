@@ -1,13 +1,13 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronRight, ChevronUp, GripVertical, RefreshCw } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronUp, RefreshCw } from "lucide-react";
 import { useCapability, useModules, useModulesFor } from "@/hooks/use-modules";
 import { usePreference } from "@/lib/preferences";
 import { effectsOn } from "@/lib/viewer/effects";
 import { SECTION_IDS, effectiveOrder } from "@/lib/sections";
 import { SIDES, moveBefore, sectionDropTarget } from "@/lib/panelLayout";
 import { DockedFrame, FloatingCard, GripButton, dropPanel, floatAt, useDockSlot, useGripDrag, usePlacement } from "@/components/Movable";
-import { moduleSize, moduleStatus, toInstallFor } from "@/lib/modules";
+import { isRedistributable, moduleSize, moduleStatus, toInstallFor } from "@/lib/modules";
 import { retryFailedLazyLoads } from "@/lib/lazyWithRetry";
 
 // Error boundary that catches chunk-load failures (and any other render error)
@@ -203,10 +203,13 @@ export const SidebarSection = ({
   React.useEffect(() => { ctl?.report(id, open); }, [ctl, id, open]);
 
   // What a greyed-out section needs, shown as a pill on its row: one
-  // missing module names its size, several are counted.
+  // missing module names its size, several are counted. A module that isn't
+  // redistributable can't be installed, only sideloaded — same words as the
+  // section's own gate (ModuleGate).
   const missing = toInstallFor(neededModules, allModules).filter((m) => moduleStatus(m) !== "installed");
+  const verb = missing.length === 1 && !isRedistributable(missing[0]) ? "Sideload" : "Install";
   const gatePill = !unavailable ? null
-    : missing.length === 1 ? (moduleSize(missing[0]) === "unknown size" ? "Install" : `Install · ${moduleSize(missing[0])}`)
+    : missing.length === 1 ? (moduleSize(missing[0]) === "unknown size" ? verb : `${verb} · ${moduleSize(missing[0])}`)
     : missing.length > 1 ? `Add ${missing.length} modules`
     : null;
 

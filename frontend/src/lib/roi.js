@@ -2,7 +2,7 @@
 // The backend rasterizes a sphere onto the bundled MNI152 grid and returns a
 // downloadable NIfTI mask that can also be loaded as a viewer overlay.
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
+import { apiBase } from "@/lib/apiBase";
 
 /**
  * Create a spherical ROI on the MNI152 grid.
