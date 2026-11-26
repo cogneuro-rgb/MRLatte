@@ -114,7 +114,7 @@ export function BaseVolumeSection({
 
   return (
     <SidebarSection title="Base volume" icon={ImageIcon} testId="section-base" defaultOpen={true} summary={baseLabel}>
-      <LayerControlAdvanced
+      <LayerControlAdvanced kind="base"
         layer={{ id: "mni152", name: baseLabel, description: baseLabel === NO_BASE.name ? NO_BASE.description : baseLabel === BASE_VOLUME.name ? BASE_VOLUME.description : undefined, fullPath: baseFullPath }}
         visible={baseVisible}
         opacity={baseOpacity}

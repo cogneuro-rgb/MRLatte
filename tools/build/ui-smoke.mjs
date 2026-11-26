@@ -362,8 +362,8 @@ async function layoutChecks(page) {
     return !found.length;
   };
 
-  // A: icon strip, Draw mask opened from it, drawing on, the Tracing tools.
-  await reloadWith({ taskToolbar: true, movablePanels: false });
+  // A: icon strip, Draw mask opened from it, drawing on.
+  await reloadWith({ movablePanels: false });
   let allOk = true;
   for (const sz of SIZES) {
     await size(sz);
@@ -374,17 +374,12 @@ async function layoutChecks(page) {
     const label = await page.evaluate(`document.querySelector('[data-testid="drawing-toggle"]')?.textContent || ""`);
     if (!/active/.test(label)) await click(page, "drawing-toggle");
     await sleep(800);
-    if ((await page.evaluate(`document.querySelector('[data-testid="tool-mode-toggle"]')?.dataset.mode`)) !== "tracing") await click(page, "tool-mode-toggle");
-    await sleep(800);
     allOk = (await check(`strip-peek-tracing-${sz[0]}`)) && allOk;
-    // The extra tools (Dilate / Erode / Smooth) follow the room the toolbar has.
-    const room = await page.evaluate(`(() => { const s = document.querySelector('[data-testid="tool-stage"]'), t = document.querySelector('[data-testid="task-room"]'); return s && t ? { w: s.getBoundingClientRect().width, shown: getComputedStyle(t).display !== "none" } : null; })()`);
-    if (room && room.shown !== room.w >= 980) { fail(`layout strip-peek-tracing-${sz[0]}: the extra tracing tools ${room.shown ? "show" : "hide"} at ${Math.round(room.w)} px`); allOk = false; }
     await click(page, "sidebar-expand-toggle");
     await sleep(600);
     allOk = (await check(`sidebar-tracing-${sz[0]}`)) && allOk;
   }
-  if (allOk) ok("layouts: icon strip with a section open, task toolbar, draw mode, small and large windows");
+  if (allOk) ok("layouts: icon strip with a section open, draw mode, small and large windows");
 
   // B: movable panels: the toolbar docked left (the icon strip), the drawing
   // panel docked right, the readout floating.

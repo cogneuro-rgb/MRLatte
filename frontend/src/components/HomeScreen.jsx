@@ -41,7 +41,18 @@ export function HomeScreen({ onOpenFiles, onOpenRecent, onDismiss }) {
   };
 
   return (
-    <div className="home-screen absolute inset-0 z-30 flex items-center justify-center p-6" data-testid="home-screen">
+    <div className="home-screen absolute inset-0 z-[60] flex items-center justify-center p-6" data-testid="home-screen"
+      // It covers the whole window now, so a file dropped anywhere lands here.
+      onDragOver={(e) => {
+        if (Array.from(e.dataTransfer?.types || []).includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; }
+      }}
+      onDrop={async (e) => {
+        const files = Array.from(e.dataTransfer?.files || []);
+        if (!files.length) return;
+        e.preventDefault();
+        await onOpenFiles(files);
+        onDismiss();
+      }}>
       <div className="popover relative w-full max-w-2xl p-6">
         <button type="button" onClick={onDismiss} className="icon-btn absolute right-2.5 top-2.5 h-7 w-7"
           aria-label="Close and show the template" title="Close (Esc)"><X size={15} /></button>

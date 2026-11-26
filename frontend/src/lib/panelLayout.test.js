@@ -1,6 +1,6 @@
 import {
   cleanPlacement, cleanLayouts, placementOf, layoutReducer, dockZones, hitDock, clampFloat, PANEL_KINDS, sectionDropTarget, moveBefore,
-  dockedOn, dockSizeOf, DOCK_SIZE, dropIndex, splitWeights, snapMove, snapResize,
+  dockedOn, lanesOf, dockSizeOf, DOCK_SIZE, dropIndex, splitWeights, snapMove, snapResize,
 } from "./panelLayout";
 
 const rect = { left: 300, top: 40, right: 1100, bottom: 800 };
@@ -12,21 +12,21 @@ describe("placements", () => {
     expect(cleanPlacement({ dock: "float", x: "a", y: 2 }, "inspector")).toEqual({ dock: "home" });
   });
   test("docks and floats survive, with order, weight and size", () => {
-    expect(cleanPlacement({ dock: "left" }, "inspector")).toEqual({ dock: "left", order: 0, weight: 1 });
-    expect(cleanPlacement({ dock: "top", order: 2, weight: 3 }, "readout")).toEqual({ dock: "top", order: 2, weight: 3 });
+    expect(cleanPlacement({ dock: "left" }, "inspector")).toEqual({ dock: "left", lane: 0, order: 0, weight: 1 });
+    expect(cleanPlacement({ dock: "top", order: 2, weight: 3 }, "readout")).toEqual({ dock: "top", lane: 0, order: 2, weight: 3 });
     expect(cleanPlacement({ dock: "float", x: 10.4, y: 20.6 }, "readout")).toEqual({ dock: "float", x: 10, y: 21 });
     expect(cleanPlacement({ dock: "float", x: 0, y: 0, w: 20, h: 900.2 }, "readout")).toEqual({ dock: "float", x: 0, y: 0, w: 160, h: 900 });
   });
   test("a layout saved before 10 Nov (dock 'below') still loads", () => {
-    expect(cleanPlacement({ dock: "below" }, "inspector")).toEqual({ dock: "bottom", order: 0, weight: 1 });
-    expect(cleanPlacement({ dock: "below" }, "toolbar")).toEqual({ dock: "bottom", order: 0, weight: 1 });
+    expect(cleanPlacement({ dock: "below" }, "inspector")).toEqual({ dock: "bottom", lane: 0, order: 0, weight: 1 });
+    expect(cleanPlacement({ dock: "below" }, "toolbar")).toEqual({ dock: "bottom", lane: 0, order: 0, weight: 1 });
   });
   test("the toolbar's top dock is its home", () => {
     expect(cleanPlacement({ dock: "top" }, "toolbar")).toEqual({ dock: "home" });
   });
   test("cleanLayouts drops unknown kinds, home and empty presets, and keeps dock sizes", () => {
     expect(cleanLayouts({ a: { inspector: { dock: "home" }, nope: { dock: "left" } }, b: { toolbar: { dock: "bottom" } } }))
-      .toEqual({ b: { toolbar: { dock: "bottom", order: 0, weight: 1 } } });
+      .toEqual({ b: { toolbar: { dock: "bottom", lane: 0, order: 0, weight: 1 } } });
     expect(cleanLayouts({ a: { _docks: { left: 5000, up: 3 } } })).toEqual({ a: { _docks: { left: 720 } } });
     expect(cleanLayouts([])).toEqual({});
   });
@@ -39,7 +39,7 @@ describe("layoutReducer", () => {
   test("dock, float and home are kept per preset", () => {
     let l = layoutReducer({}, { type: "dock", preset: "a", kind: "inspector", dock: "left" });
     l = layoutReducer(l, { type: "float", preset: "b", kind: "readout", x: 5, y: 9 });
-    expect(placementOf(l, "a", "inspector")).toEqual({ dock: "left", order: 0, weight: 1 });
+    expect(placementOf(l, "a", "inspector")).toEqual({ dock: "left", lane: 0, order: 0, weight: 1 });
     expect(placementOf(l, "b", "inspector")).toEqual({ dock: "home" });
     expect(placementOf(l, "b", "readout")).toEqual({ dock: "float", x: 5, y: 9 });
     l = layoutReducer(l, { type: "home", preset: "a", kind: "inspector" });
@@ -65,13 +65,26 @@ describe("layoutReducer", () => {
     let l = layoutReducer({}, { type: "dock", preset: "a", kind: "inspector", dock: "right" });
     l = layoutReducer(l, { type: "dock", preset: "a", kind: "readout", dock: "right" });
     l = layoutReducer(l, { type: "weights", preset: "a", side: "right", weights: { inspector: 3, readout: 0.5 } });
-    expect(dockedOn(l, "a", "right")).toEqual([{ kind: "inspector", weight: 3 }, { kind: "readout", weight: 0.5 }]);
+    expect(dockedOn(l, "a", "right")).toEqual([{ kind: "inspector", weight: 3, lane: 0 }, { kind: "readout", weight: 0.5, lane: 0 }]);
     l = layoutReducer(l, { type: "dockSize", preset: "a", side: "right", size: 410 });
     expect(dockSizeOf(l, "a", "right")).toBe(410);
     expect(dockSizeOf(l, "b", "right")).toBe(DOCK_SIZE.right);
   });
   test("a bad dock or kind changes nothing", () => {
     expect(layoutReducer({}, { type: "dock", preset: "a", kind: "inspector", dock: "up" })).toEqual({});
+  });
+  test("a panel dropped beside another starts a lane of its own; empty lanes close up", () => {
+    const kinds = (l) => lanesOf(dockedOn(l, "a", "right")).map((ln) => ln.map((d) => d.kind));
+    let l = layoutReducer({}, { type: "dock", preset: "a", kind: "inspector", dock: "right" });
+    l = layoutReducer(l, { type: "dock", preset: "a", kind: "readout", dock: "right", lane: 1, newLane: true });
+    l = layoutReducer(l, { type: "dock", preset: "a", kind: "section-lesion", dock: "right", lane: 0, newLane: true });
+    expect(kinds(l)).toEqual([["section-lesion"], ["inspector"], ["readout"]]);
+    // Into the middle lane's stack.
+    l = layoutReducer(l, { type: "dock", preset: "a", kind: "section-report", dock: "right", lane: 1, index: 0 });
+    expect(kinds(l)).toEqual([["section-lesion"], ["section-report", "inspector"], ["readout"]]);
+    // The first lane's only panel moves into the next: lanes are counted without it.
+    l = layoutReducer(l, { type: "dock", preset: "a", kind: "section-lesion", dock: "right", lane: 0, index: 9 });
+    expect(kinds(l)).toEqual([["section-report", "inspector", "section-lesion"], ["readout"]]);
     expect(layoutReducer({}, { type: "dock", preset: "a", kind: "sections", dock: "left" })).toEqual({});
   });
   test("reset clears one preset only", () => {
@@ -154,7 +167,7 @@ describe("sidebar sections", () => {
     let l = layoutReducer({}, { type: "float", preset: "a", kind: "section-lesion", x: 40, y: 60 });
     expect(placementOf(l, "a", "section-lesion")).toEqual({ dock: "float", x: 40, y: 60 });
     l = layoutReducer(l, { type: "dock", preset: "a", kind: "section-lesion", dock: "left" });
-    expect(placementOf(l, "a", "section-lesion")).toEqual({ dock: "left", order: 0, weight: 1 });
+    expect(placementOf(l, "a", "section-lesion")).toEqual({ dock: "left", lane: 0, order: 0, weight: 1 });
     l = layoutReducer(l, { type: "home", preset: "a", kind: "section-lesion" });
     expect(l).toEqual({});
     expect(cleanLayouts({ a: { "section-nope": { dock: "float", x: 1, y: 1 } } })).toEqual({});

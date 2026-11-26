@@ -43,7 +43,11 @@ const showPlane = (plane) => {
 const describeLocation = (f) => {
   const loc = f?.locations?.[0];
   if (!loc) return "";
-  return loc.kind === "slice" && loc.plane ? `${loc.plane} slice ${loc.index}` : "";
+  if (loc.kind !== "slice" || !loc.plane) return "";
+  // A gap finding points at the first EMPTY slice, not at a drawn one beside
+  // it: say so, or "coronal slice 117" reads like an off-by-one when the
+  // drawn slice is 116 (feel test).
+  return f.id === "sparse_slices" ? `gap at ${loc.plane} slice ${loc.index}` : `${loc.plane} slice ${loc.index}`;
 };
 
 export function LesionQcDialog({

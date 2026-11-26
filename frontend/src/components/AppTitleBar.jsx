@@ -6,7 +6,7 @@ import coMark from "@/assets/cophe-mark-96.jpg";
 // place of the system title bar and the menu row. Left to right: the COPHE
 // mark, the "MRLatte" menu button (Windows and Linux; macOS keeps its menu at
 // the top of the screen), the base file's name (the preset chip went, owner
-// 10 Nov; the logo's tooltip gives the version), and the centred search button that opens the command palette.
+// 10 Nov; the version is shown beside it), and the centred search button that opens the command palette.
 // The bar is a drag region; every control opts out of it (index.css). The
 // native window buttons (Windows, Linux) are drawn by Electron over its right
 // end: titleBarOverlay in electron.js. Not rendered in a browser.
@@ -35,6 +35,12 @@ export const AppTitleBar = ({ baseName, onSearch }) => {
       )}
       <div className="flex min-w-0 flex-shrink items-center gap-2" data-testid="titlebar-file">
         {mac && <span className="flex-shrink-0 font-medium text-foreground">MRLatte</span>}
+        {/* In sight, not only in the logo's tooltip (feel test: "the version is nowhere to be seen"). */}
+        {process.env.REACT_APP_VERSION && (
+          <span className="flex-shrink-0 font-mono text-[10.5px] text-subtle" data-testid="titlebar-version">
+            v{process.env.REACT_APP_VERSION}
+          </span>
+        )}
         <span className="min-w-0 truncate text-muted-foreground" title={baseName}>{baseName}</span>
       </div>
       <div className="flex min-w-0 flex-1 justify-center">

@@ -7,7 +7,10 @@
 //   - four dock areas round the viewer (left, right, top, bottom). Panels in
 //     one area stack along it (columns top to bottom, rows left to right) and
 //     share its length by weight, with a divider between each pair; the
-//     area's thickness is one size per side, dragged at its inner edge;
+//     area's thickness is one size per side, dragged at its inner edge. An
+//     area can hold several such stacks ("lanes") side by side: dropped on
+//     the outer third of a docked panel, a panel starts a new lane beside it
+//     (owner, feel test 25 Nov: both ways, by where it is dropped);
 //   - floating cards, each with its own position and size, that snap to the
 //     window, the viewer and each other as they move or resize;
 //   - "home": where the panel has always been (the toolbar above the viewer,
@@ -17,7 +20,7 @@
 // dock area: on the left or right it is a narrow strip of icons.
 import { SECTION_IDS } from "@/lib/sections";
 
-// A placement is { dock: "home" }, { dock: SIDE, order, weight } or
+// A placement is { dock: "home" }, { dock: SIDE, lane, order, weight } or
 // { dock: "float", x, y, w?, h? } (px from the window's top-left; no w/h =
 // the panel's own size).
 export const PANEL_KINDS = ["inspector", "toolbar", "readout"];
@@ -46,10 +49,11 @@ export function cleanPlacement(p, kind) {
   const dock = p.dock === "below" ? "bottom" : p.dock; // "below" before 10 Nov
   if (SIDES.includes(dock)) {
     if (!kind || !canDock(kind, dock) || (kind === "toolbar" && dock === "top")) {
-      return kind ? HOME : { dock, order: 0, weight: 1 };
+      return kind ? HOME : { dock, lane: 0, order: 0, weight: 1 };
     }
     return {
       dock,
+      lane: isNum(p.lane) && p.lane >= 0 ? Math.round(p.lane) : 0,
       order: isNum(p.order) && p.order >= 0 ? Math.round(p.order) : 0,
       weight: isNum(p.weight) ? clamp(p.weight, ...WEIGHT_RANGE) : 1,
     };
@@ -105,21 +109,34 @@ export function dockSizeOf(layouts, presetId, side) {
   return isNum(v) ? clamp(v, ...DOCK_RANGE[side]) : DOCK_SIZE[side];
 }
 
-/** The kinds docked on `side`, in order (the toolbar is not among them: it
- *  has its own lane). */
+/** The kinds docked on `side`, lane by lane and in order within each (the
+ *  toolbar is not among them: it has its own lane next to the viewer). */
 export function dockedOn(layouts, presetId, side) {
   const layout = layouts?.[presetId] || {};
   return Object.keys(layout)
     .filter((k) => k !== DOCKS_KEY && k !== "toolbar" && isKind(k))
     .map((k) => ({ kind: k, p: cleanPlacement(layout[k], k) }))
     .filter(({ p }) => p.dock === side)
-    .sort((a, b) => a.p.order - b.p.order || (a.kind < b.kind ? -1 : 1))
-    .map(({ kind, p }) => ({ kind, weight: p.weight }));
+    .sort((a, b) => a.p.lane - b.p.lane || a.p.order - b.p.order || (a.kind < b.kind ? -1 : 1))
+    .map(({ kind, p }) => ({ kind, weight: p.weight, lane: p.lane }));
+}
+
+/** `dockedOn`'s list as its lanes: an array of stacks, empty lanes left out. */
+export function lanesOf(stack) {
+  const by = new Map();
+  for (const d of stack) {
+    if (!by.has(d.lane)) by.set(d.lane, []);
+    by.get(d.lane).push(d);
+  }
+  return [...by.keys()].sort((a, b) => a - b).map((l) => by.get(l));
 }
 
 /** The next `layouts` after `action` (every action names its preset):
- *    { type: "dock", kind, dock, index? }  into a dock area, at `index` in its
- *                                          stack (default: the end)
+ *    { type: "dock", kind, dock, lane?, index?, newLane? }
+ *                                          into a dock area: at `index` in lane
+ *                                          `lane`'s stack (default: the end of
+ *                                          the first), or with `newLane` as a
+ *                                          lane of its own inserted at `lane`
  *    { type: "float", kind, x, y, w?, h? } as a floating card (also moves or
  *                                          resizes one)
  *    { type: "home", kind }                back where it started
@@ -155,14 +172,23 @@ export function layoutReducer(layouts, action) {
     if (!SIDES.includes(action.dock) || !canDock(kind, action.dock)) return cur;
     if (kind === "toolbar") {
       if (action.dock === "top") delete layout[kind];
-      else layout[kind] = { dock: action.dock, order: 0, weight: 1 };
+      else layout[kind] = { dock: action.dock, lane: 0, order: 0, weight: 1 };
       return done();
     }
     const was = cleanPlacement(layout[kind], kind);
-    const others = dockedOn(cur, preset, action.dock).filter((d) => d.kind !== kind);
-    const at = isNum(action.index) ? clamp(Math.round(action.index), 0, others.length) : others.length;
-    const stack = [...others.slice(0, at), { kind, weight: was.dock === action.dock ? was.weight : 1 }, ...others.slice(at)];
-    stack.forEach((d, i) => { layout[d.kind] = { dock: action.dock, order: i, weight: d.weight }; });
+    let lanes = lanesOf(dockedOn(cur, preset, action.dock).filter((d) => d.kind !== kind));
+    const li = isNum(action.lane) ? clamp(Math.round(action.lane), 0, lanes.length) : 0;
+    const me = { kind, weight: was.dock === action.dock && !action.newLane ? was.weight : 1 };
+    if (action.newLane || !lanes.length) {
+      lanes = [...lanes.slice(0, li), [me], ...lanes.slice(li)];
+    } else {
+      const lane = lanes[Math.min(li, lanes.length - 1)];
+      const at = isNum(action.index) ? clamp(Math.round(action.index), 0, lane.length) : lane.length;
+      lane.splice(at, 0, me);
+    }
+    lanes.forEach((lane, l) => lane.forEach((d, i) => {
+      layout[d.kind] = { dock: action.dock, lane: l, order: i, weight: d.weight };
+    }));
     return done();
   }
   if (action.type === "float") {

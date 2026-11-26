@@ -114,9 +114,19 @@ export function saveEdit(id) {
   writePref("presetEdits", { ...getPref("presetEdits"), [id]: currentSetup() });
 }
 
+/** Whether the sidebar and viewer are set exactly as `p` would set them. */
+export function matchesSetup(p) {
+  const now = currentSetup();
+  return now.sections.length === p.sections.length && now.sections.every((id, i) => id === p.sections[i])
+    && PRESET_START_KEYS.every((k) => now.start[k] === (k in p.start ? p.start[k] : DEFAULT_PREFS[k]));
+}
+
+/** Built-in: forget your edits; if it's in use, the setup goes back too
+ *  (feel test: resetting changed nothing you could see). */
 export function resetEdit(id) {
   const { [id]: _gone, ...rest } = getPref("presetEdits");
   writePref("presetEdits", rest);
+  if (getPref("activePreset") === id) applyPreset(BUILT_IN_PRESETS.find((p) => p.id === id));
 }
 
 /** Your own: the current setup under a name. Returns its id. */

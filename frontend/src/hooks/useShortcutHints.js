@@ -3,7 +3,7 @@ import { useEffect } from "react";
 // Hold Ctrl (Cmd on a Mac) on its own for a moment and every button that has a
 // single-key shortcut shows its key, for as long as it is held (owner, 5 Nov).
 // Pressing any other key (Ctrl+Z, Ctrl+S…) cancels it at once, so working
-// shortcuts never flash hints. `keys` maps a CSS selector to the key's label;
+// shortcuts never flash hints; a key that a shown hint names also presses it. `keys` maps a CSS selector to the key's label;
 // the label lands in a data-shortcut attribute that index.css draws.
 const HOLD_MS = 450;
 
@@ -24,9 +24,25 @@ export function useShortcutHints(keys) {
       }
       root.dataset.shortcutHints = "";
     };
+    // While the hints show, Ctrl + a shown key presses that button too (feel
+    // test): the hint is right there, so letting go of Ctrl first shouldn't be
+    // needed. Before they show, Ctrl+key keeps its usual meaning.
+    const pressShown = (e) => {
+      if (!("shortcutHints" in root.dataset) || e.altKey || (e.shiftKey && e.key !== "?")) return false;
+      for (const [selector, label] of Object.entries(keys)) {
+        if (label.toLowerCase() !== e.key.toLowerCase()) continue;
+        const el = [...document.querySelectorAll(selector)].find((x) => x.getClientRects().length && !x.disabled);
+        if (!el) continue;
+        e.preventDefault();
+        e.stopPropagation();
+        el.click();
+        return true;
+      }
+      return false;
+    };
     const onDown = (e) => {
       const modifierAlone = e.key === "Control" || e.key === "Meta";
-      if (!modifierAlone) { hide(); return; }
+      if (!modifierAlone) { pressShown(e); hide(); return; }
       if (!e.repeat && !timer) timer = setTimeout(show, HOLD_MS);
     };
     window.addEventListener("keydown", onDown, true);

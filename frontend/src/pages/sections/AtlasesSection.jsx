@@ -128,7 +128,7 @@ export function AtlasesSection({
               >
                 <GripVertical size={12} />
               </span>
-              <LayerControlAdvanced
+              <LayerControlAdvanced kind="atlas"
                 layer={a}
                 visible={s.visible}
                 opacity={s.opacity}

@@ -15,6 +15,23 @@ const WHATS_NEW = [
   { icon: Package, title: "A smaller install", text: "SciPy and LQTpy install from the module store when you first need them, and a viewer-only installer can grow into the whole of MRLatte." },
 ];
 
+// A tiny picture of the window: sidebar rows, the viewer, and the layer's
+// controls either in a panel on the right or unfolded in the sidebar.
+function LayoutSketch({ inspector }) {
+  const row = (y, open) => <rect key={y} x="4" y={y} width="30" height={open ? 26 : 5} rx="1.5" className={open ? "" : "fill-edge"} style={open ? { fill: "hsl(var(--crema) / 0.4)" } : undefined} />;
+  return (
+    <svg viewBox="0 0 120 64" className="h-14 w-full" aria-hidden="true">
+      <rect x="0.5" y="0.5" width="119" height="63" rx="4" className="fill-background stroke-border" />
+      <rect x="2" y="2" width="34" height="60" rx="2" className="fill-panel" />
+      {inspector ? [6, 13, 20, 27, 34].map((y) => row(y, false)) : [row(6, false), row(13, true), row(41, false), row(48, false)]}
+      <rect x="38" y="2" width={inspector ? 50 : 80} height="60" rx="2" className="keep-colours fill-black" />
+      <circle cx={inspector ? 63 : 78} cy="32" r="12" className="keep-colours" style={{ fill: "#555" }} />
+      {inspector && <rect x="90" y="2" width="28" height="60" rx="2" className="fill-panel" />}
+      {inspector && [6, 34].map((y) => <rect key={y} x="92" y={y} width="24" height="24" rx="1.5" style={{ fill: "hsl(var(--crema) / 0.4)" }} />)}
+    </svg>
+  );
+}
+
 /** Which steps to show: What's New once per version, the questionnaire once. */
 export function firstRunSteps({ done, seenVersion, version }) {
   const steps = [];
@@ -40,6 +57,7 @@ export function FirstRun() {
   const [radiological, setRadiological] = usePreference("startRadiological");
   const [effects, setEffects] = usePreference("visualEffects");
   const [performance, setPerformance] = usePreference("performanceMode");
+  const [inspector, setInspector] = usePreference("inspectorPanel");
 
   const step = steps[at];
   if (!step) return null;
@@ -116,6 +134,24 @@ export function FirstRun() {
                   <div className="flex-1"><div className="text-[14px] font-medium">Left and right</div>
                     <div className="text-[12.5px] text-muted-foreground">Radiological puts the patient's right on the left of the screen.</div></div>
                   {seg("Display convention", [[true, "R L"], [false, "L R"]], radiological, setRadiological)}
+                </div>
+                {/* The two ways a layer's settings open, each as a small picture
+                    (owner, feel test 25 Nov). */}
+                <div className="py-3">
+                  <div className="text-[14px] font-medium">Layer settings</div>
+                  <div className="text-[12.5px] text-muted-foreground">Where a layer's controls open when you click its name.</div>
+                  <div className="mt-2.5 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Layer settings">
+                    {[[true, "In a panel on the right", "Several layers side by side; the sidebar stays a short list."],
+                      [false, "Inside the sidebar", "Each layer unfolds in place, as before."]].map(([on, title, hint]) => (
+                      <button key={String(on)} type="button" role="radio" aria-checked={inspector === on} onClick={() => setInspector(on)}
+                        className={`rounded-lg border p-2 text-left transition-colors ${inspector === on ? "border-edge bg-panel-active" : "border-border bg-card hover:bg-panel-hover"}`}
+                        data-testid={`first-run-inspector-${on ? "panel" : "inline"}`}>
+                        <LayoutSketch inspector={on} />
+                        <div className="mt-1.5 text-[12.5px] font-medium text-foreground">{title}</div>
+                        <div className="text-[11.5px] leading-snug text-muted-foreground">{hint}</div>
+                      </button>
+                    ))}
+                  </div>
                 </div>
                 <div className="flex items-center gap-3 py-3">
                   <div className="flex-1"><div className="text-[14px] font-medium">Motion and effects</div>

@@ -56,7 +56,6 @@ export const DrawingPanel = ({
   // open/close of the section never replays it.
   drawTogglePending = false, onDrawToggleHandled,
   // The task toolbar's Tracing set (Dashboard) shows these; its buttons press this panel's own.
-  onTaskState,
 }) => {
   const [enabled, setEnabled] = useState(false);
   // "pen" | "brush": pen uses niivue's native pipeline; brush uses our own
@@ -519,9 +518,6 @@ export const DrawingPanel = ({
     await saveBinaryFile(`${name}.nii.gz`, "application/gzip", await file.arrayBuffer());
   };
 
-  useEffect(() => {
-    onTaskState?.({ penValue, canUndo, canRedo, canInterpolate, saving, brushRadius });
-  }, [onTaskState, penValue, canUndo, canRedo, canInterpolate, saving, brushRadius]);
 
   const tools = [
     { id: "pen",   icons: [Pencil, Scissors], label: "Pen / cutout" },

@@ -154,7 +154,7 @@ export const SidebarSection = ({
 }) => {
   const has = useCapability(capability || "__none__");
   const neededModules = useModulesFor(capability || "__none__");
-  const { modules: allModules } = useModules();
+  const { modules: allModules, storeOpen } = useModules();
   const unavailable = available === false || (!!capability && has === false);
   // Preferences: leave a section out while its module is missing. Never while
   // module status is still loading (unavailable is then false, not hidden).
@@ -166,13 +166,18 @@ export const SidebarSection = ({
   const hidden = (hideUnavailable && unavailable) || leftOut.includes(testId);
   const order = savedOrder.length ? effectiveOrder(savedOrder).indexOf(testId) : -1;
   // Its module just installed: the section glows once as it unlocks (or
-  // slides back in, when hidden while unusable). Not on first load.
+  // slides back in, when hidden while unusable). Not on first load, and not
+  // behind the module store: it waits until the store closes (feel test).
   const wasUnavailable = React.useRef(unavailable);
+  const [unlockDue, setUnlockDue] = React.useState(false);
   const [unlocked, setUnlocked] = React.useState(false);
   React.useEffect(() => {
-    if (wasUnavailable.current && !unavailable && effectsOn()) setUnlocked(true);
+    if (wasUnavailable.current && !unavailable && effectsOn()) setUnlockDue(true);
     wasUnavailable.current = unavailable;
   }, [unavailable]);
+  React.useEffect(() => {
+    if (unlockDue && !storeOpen) { setUnlockDue(false); setUnlocked(true); }
+  }, [unlockDue, storeOpen]);
   const [openState, setOpenState] = React.useState(defaultOpen);
   const isControlled = openProp !== undefined;
   const open = isControlled ? openProp : openState;
@@ -389,7 +394,7 @@ export const SidebarSection = ({
 
 /** Small-caps heading over a group of sidebar sections (Volumes, Analysis, Reference). */
 export const SidebarGroup = ({ children }) => (
-  <div className="cap px-2.5 pb-1.5 pt-3.5 text-subtle first:pt-1.5">{children}</div>
+  <div className="sidebar-group cap px-2.5 pb-1.5 pt-3.5 text-subtle first:pt-1.5">{children}</div>
 );
 
 export default SidebarSection;

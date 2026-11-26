@@ -1,8 +1,8 @@
-import React, { useState } from "react";
+import React, { useEffect, useReducer, useState } from "react";
 import { Check, RotateCcw, Save, Trash2 } from "lucide-react";
-import { usePreference } from "@/lib/preferences";
+import { subscribePrefs, usePreference } from "@/lib/preferences";
 import { SECTIONS } from "@/lib/sections";
-import { allPresets, applyPreset, deleteCustom, resetEdit, saveAsNew, saveEdit } from "@/lib/presets";
+import { allPresets, applyPreset, deleteCustom, matchesSetup, resetEdit, saveAsNew, saveEdit } from "@/lib/presets";
 
 const TITLE = Object.fromEntries(SECTIONS.map((s) => [s.id, s.title]));
 
@@ -16,6 +16,9 @@ export function PresetCards({ compact = false, onPicked }) {
   // Re-read on any preset change (edits, saves, deletes).
   usePreference("presetEdits");
   usePreference("customPresets");
+  // …and on any other preference, since "Matches your current setup" compares several.
+  const [, rerender] = useReducer((n) => n + 1, 0);
+  useEffect(() => subscribePrefs(rerender), []);
   const [name, setName] = useState("");
   const presets = allPresets();
 
@@ -50,14 +53,19 @@ export function PresetCards({ compact = false, onPicked }) {
             </div>
             {!compact && (p.custom || on || p.edited) && (
               <div className="mt-2 flex flex-wrap justify-end gap-1.5">
-                {!p.custom && on && (
-                  <button type="button" className="btn-mini" onClick={() => saveEdit(p.id)}
-                    title="Make this preset what the sidebar and viewer are set to now">
-                    <Save size={11} /> Update to my current setup
+                {!p.custom && on && (matchesSetup(p) ? (
+                  <span className="inline-flex items-center gap-1 text-[11.5px] text-subtle" data-testid={`preset-matches-${p.id}`}>
+                    <Check size={11} /> Matches your current setup
+                  </span>
+                ) : (
+                  <button type="button" className="btn-mini" onClick={() => saveEdit(p.id)} data-testid={`preset-save-edit-${p.id}`}
+                    title="Change this preset to the sections and start-up settings you have now">
+                    <Save size={11} /> Save my changes into this preset
                   </button>
-                )}
+                ))}
                 {p.edited && (
-                  <button type="button" className="btn-mini" onClick={() => resetEdit(p.id)}>
+                  <button type="button" className="btn-mini" onClick={() => resetEdit(p.id)} data-testid={`preset-reset-${p.id}`}
+                    title={on ? "Put this preset back to how it came, and set the sidebar and viewer to match" : "Put this preset back to how it came"}>
                     <RotateCcw size={11} /> Reset to default
                   </button>
                 )}

@@ -29,6 +29,9 @@ import { FixPreviewBar, previewFindingFix } from "@/components/FixPreviewBar";
 import { cancelFixPreview, cancelFixPreviewIfDrawingChanged } from "@/lib/fixPreview";
 import { useLqtpyFeature } from "@/hooks/useLqtpyFeature";
 import { viewerDrawingStats } from "@/lib/drawingStats";
+import { DrawSliceCounts } from "@/components/DrawSliceCounts";
+import { ScreenshotOptionsDialog } from "@/components/ScreenshotOptionsDialog";
+import { CROSSHAIR_RGBA } from "@/lib/crosshairColors";
 import { crowdingRef } from "@/lib/toolbarCrowding";
 import { PreferencesDialog } from "@/components/PreferencesDialog";
 import { FirstRun } from "@/components/FirstRun";
@@ -38,14 +41,15 @@ import { AppTitleBar } from "@/components/AppTitleBar";
 import { Movable, DockProvider, DockArea, DockLane } from "@/components/Movable";
 import { insideGrid, publishCrosshairValues, valuesByLayer } from "@/lib/crosshairValues";
 import { BesideReadout } from "@/components/BesideReadout";
-import { TracingTools, AnalysingTools, ToolModeButton } from "@/components/TaskTools";
-import { suggestedTask, resolveToolMode, nextChoice } from "@/lib/taskToolbar";
 import { SECTIONS, SECTION_IDS } from "@/lib/sections";
 import { allPresets, applyPreset } from "@/lib/presets";
-import { InspectorContext } from "@/lib/inspector";
+import { InspectorContext, inspectorSummary } from "@/lib/inspector";
 import { getPref, usePreference, writePref, HEADER_BUTTON_IDS } from "@/lib/preferences";
+import { layoutReducer } from "@/lib/panelLayout";
 import { markFresh } from "@/lib/viewer/effects";
 import { useShortcutHints } from "@/hooks/useShortcutHints";
+import { useFlipReorder } from "@/hooks/useFlipReorder";
+import { useDragReorder } from "@/hooks/useDragReorder";
 import { useWindowLook } from "@/hooks/useWindowLook";
 import { showScreenshotToast } from "@/components/ScreenshotToast";
 import { NiftiHeaderDialog, NiftiHeaderContext } from "@/components/NiftiHeaderDialog";
@@ -487,27 +491,68 @@ export default function Dashboard() {
     viewerRef.current?.fxFlash?.();
     viewerRef.current?.saveScreenshot({ caption: baseLabelRef.current, onSaved: showScreenshotToast });
   };
+  // Shift+S: the same, with the choices in ScreenshotOptionsDialog. The
+  // crosshair is changed for the capture only (it is read back synchronously)
+  // and put back straight after.
+  const [showShotOptions, setShowShotOptions] = useState(false);
+  const takeScreenshotWith = ({ crosshair: withCross, colour, caption: withCaption, coords }) => {
+    const v = viewerRef.current;
+    const nv = v?.getNiivue?.();
+    const saved = nv ? { w: nv.opts.crosshairWidth, c: nv.opts.crosshairColor, s3: nv.opts.show3Dcrosshair } : null;
+    if (nv) {
+      if (!withCross) { nv.opts.crosshairWidth = 0; nv.opts.show3Dcrosshair = false; }
+      else {
+        if (!nv.opts.crosshairWidth) { nv.opts.crosshairWidth = nv.opts.__crosshairWidthSaved || 1; nv.opts.show3Dcrosshair = true; }
+        if (CROSSHAIR_RGBA[colour]) nv.opts.crosshairColor = CROSSHAIR_RGBA[colour];
+      }
+    }
+    const mm = crosshairMM; // state declared further down; read when the dialog fires
+    const where = coords && mm ? ` · MNI ${mm.map((x) => x.toFixed(1)).join(", ")}` : "";
+    try {
+      v?.fxFlash?.();
+      v?.saveScreenshot({ caption: `${baseLabelRef.current}${where}`, noCaption: !withCaption, onSaved: showScreenshotToast });
+    } finally {
+      if (nv && saved) {
+        nv.opts.crosshairWidth = saved.w;
+        nv.opts.crosshairColor = saved.c;
+        nv.opts.show3Dcrosshair = saved.s3;
+        nv.drawScene();
+      }
+    }
+  };
   // Preferences ▸ Transparency / Performance mode, applied to the window.
   useWindowLook();
   // Preferences ▸ Sidebar: a custom section order drops the group headings
   // (they no longer describe it) and the rail's group breaks.
-  const customOrder = usePreference("sectionOrder")[0].length > 0;
-  // The inspector panel: the selected layer's full card, on the right.
+  const [sectionOrderNow] = usePreference("sectionOrder");
+  const [leftOutNow] = usePreference("hiddenSections");
+  const customOrder = sectionOrderNow.length > 0;
+  // The sections glide to their new places when the order changes.
+  const sectionsNavRef = useRef(null);
+  useFlipReorder(sectionsNavRef, `${sectionOrderNow.join()}|${leftOutNow.join()}`);
+  // The inspector panel (lib/inspector.js): the open layers' full cards, on
+  // the right, in the order of `inspected` ([{ id, kind }]); each card is
+  // portalled into its own slot there.
   const [inspectorOn] = usePreference("inspectorPanel");
-  const [inspected, setInspected] = useState(null);
-  const [inspectorEl, setInspectorEl] = useState(null);
+  const [inspected, setInspected] = useState([]);
+  const [inspectorSlots, setInspectorSlots] = useState({});
+  const [inspectorFold, setInspectorFold] = useState({ open: true, n: 0 });
+  const inspectorSlotRefs = useRef({});
+  const inspectorSlotRef = (id) => inspectorSlotRefs.current[id]
+    || (inspectorSlotRefs.current[id] = (el) => setInspectorSlots((m) => (m[id] === el ? m : { ...m, [id]: el })));
+  const openInInspector = useCallback((id, kind) => setInspected((l) => (l.some((x) => x.id === id) ? l : [...l, { id, kind }])), []);
   const inspectorCtx = useMemo(() => ({
-    enabled: inspectorOn, selectedId: inspected, select: setInspected, target: inspectorEl,
-  }), [inspectorOn, inspected, inspectorEl]);
-  // Preferences > Sidebar > Panels / Viewer > Readout. The task toolbar's
-  // chosen set, the set a canvas interaction brought up, the drawing panel's
-  // state for the Tracing set, and the dock slots movable panels portal into.
-  const [taskToolbar] = usePreference("taskToolbar");
+    enabled: inspectorOn,
+    isOpen: (id) => inspected.some((x) => x.id === id),
+    toggle: (id, kind) => setInspected((l) => (l.some((x) => x.id === id) ? l.filter((x) => x.id !== id) : [...l, { id, kind }])),
+    open: openInInspector,
+    close: (id) => setInspected((l) => l.filter((x) => x.id !== id)),
+    slotFor: (id) => inspectorSlots[id] || null,
+    foldAll: inspectorFold,
+  }), [inspectorOn, inspected, inspectorSlots, inspectorFold, openInInspector]);
+  // Preferences > Viewer > Readout, and the sidebar's header buttons.
   const [readoutMode] = usePreference("readout");
   const [headerButtons] = usePreference("headerButtons");
-  const [toolChosen, setToolChosen] = useState("viewing");
-  const [toolAuto, setToolAuto] = useState(null);
-  const [taskState, setTaskState] = useState(null);
   // The toolbar docked left or right: a strip of icons, or wider with names.
   const [toolbarExpanded, setToolbarExpanded] = usePreference("toolbarExpanded");
   // Holding Ctrl shows each button's single-key shortcut (the keymap below).
@@ -722,6 +767,8 @@ export default function Dashboard() {
   // `largeSlice` is the slice key currently in the big slot. Double-clicking
   // a side view swaps it into the big slot.
   const [asymmetric, setAsymmetric] = useState(false);
+  // Several 2D views at once: per-view figures go on the views themselves.
+  const multiView = asymmetric || sliceType === "multiplanar";
   // Mosaic strip (sliceType "mosaic"): orientation, tile count and the mm
   // between tiles. Scroll over the strip slides it through the volume;
   // Shift+scroll changes the gap (wheel handler below).
@@ -1758,7 +1805,7 @@ export default function Dashboard() {
     setMeasurements([]);
     setLandmark(null);
     editingStyleRef.current = null;
-    setInspected(null); // its layer is gone; don't leave the panel on "That layer is gone"
+    setInspected([]); // their layers are gone; don't leave empty cards in the panel
     setClearNonce((n) => n + 1);
     // No toast here: applyWorkspace calls this too. The user-facing Clear all
     // (confirmClearAll) says what happened, with its Undo.
@@ -2326,16 +2373,9 @@ export default function Dashboard() {
   }, []);  // empty deps: single stable registration; viewerRef.current is always live
   useEffect(() => { viewerRef.current?.setCrosshair(crosshair); }, [crosshair]);
   useEffect(() => {
-    const colorMap = {
-      white:  [0.95, 0.95, 0.95, 0.85],
-      red:    [1.0,  0.23, 0.19, 1.0 ],
-      yellow: [1.0,  0.95, 0.0,  1.0 ],
-      cyan:   [0.0,  0.87, 0.87, 1.0 ],
-      green:  [0.2,  0.87, 0.35, 1.0 ],
-    };
     viewerRef.current?.setCrosshairStyle({
       width: crosshair ? crosshairWidth : 0,
-      color: colorMap[crosshairColor] || colorMap.white,
+      color: CROSSHAIR_RGBA[crosshairColor] || CROSSHAIR_RGBA.white,
     });
   }, [crosshair, crosshairWidth, crosshairColor]);
   // Apply asymmetric layout whenever toggle or largeSlice changes
@@ -2462,6 +2502,7 @@ export default function Dashboard() {
       w: () => setDragMode((m) => (m === "windowing" ? "zoom" : m === "zoom" ? "pan" : "windowing")),
       f: () => setFocusMode((v) => !v),
       s: () => takeScreenshotRef.current(),
+      S: () => setShowShotOptions(true),
       "[": () => cycleSlice(-1),
       "]": () => cycleSlice(1),
       "1": () => { setAsymmetric(false); setSliceType("axial"); },
@@ -2534,8 +2575,6 @@ export default function Dashboard() {
   const rightGateRef = useRef(null);
   if (!rightGateRef.current) rightGateRef.current = createRightClickGate();
   const onViewerPointerDown = (e) => {
-    // Drawing on the canvas brings up the Tracing set of the task toolbar.
-    if (taskToolbar && drawingActive && e.button === 0 && e.target.tagName === "CANVAS") setToolAuto("tracing");
     if (e.button === 2) rightGateRef.current.down(e.clientX, e.clientY);
   };
   const onViewerPointerUp = (e) => {
@@ -2927,18 +2966,12 @@ export default function Dashboard() {
     return out;
   }, [userLayers, retState, overlayMeta]);
 
-  // The task toolbar (lib/taskToolbar.js): which set the bar shows now.
-  const inspectedLayer = inspectorOn && inspected ? userLayers.find((l) => l.id === inspected) || null : null;
-  const toolSuggested = suggestedTask({ drawingActive, inspectedKind: inspectedLayer?.type });
-  const toolMode = resolveToolMode({ enabled: taskToolbar, chosen: toolChosen, auto: toolAuto, suggested: toolSuggested });
-  const [toolModeWas, setToolModeWas] = useState(toolMode);
-  const [toolSweep, setToolSweep] = useState(null);
-  if (toolModeWas !== toolMode) { setToolModeWas(toolMode); setToolSweep(toolMode === "viewing" ? "top" : "bottom"); }
-  useEffect(() => { if (!drawingActive) setToolAuto(null); }, [drawingActive]);
-  const toggleToolMode = () => {
-    const next = nextChoice(toolMode, toolSuggested);
-    if (next) { setToolChosen(next.chosen); setToolAuto(next.auto); }
-  };
+  // Inspector cards whose layer is gone drop out (a removed lesion or tract);
+  // kinds Dashboard doesn't list (atlases, base, retinotopy) stay.
+  const inspectedLive = inspected.filter(({ id, kind }) => (kind === "tract" ? tractLayers.some((t) => t.id === id)
+    : ["lesion", "roi", "activation", "layer"].includes(kind) ? userLayers.some((l) => l.id === id) : true));
+  const inspectorDnd = useDragReorder(inspectedLive.map((x) => x.id),
+    (ids) => setInspected((l) => ids.map((id) => l.find((x) => x.id === id)).filter(Boolean)));
 
   // Command palette (Ctrl+K): the menu's own commands, every sidebar section
   // (a hidden one is shown again first) and the presets.
@@ -2951,11 +2984,25 @@ export default function Dashboard() {
       menu("toggle-crosshair", "Crosshair on or off", "C"),
       menu("toggle-focus", "Focus mode", "F"),
       menu("screenshot", "Screenshot", "S"),
+      { id: "screenshot-options", title: "Screenshot with options…", group: "Command", keys: "Shift S", run: () => setShowShotOptions(true) },
       menu("open-workspace", "Open workspace…"),
       menu("save-workspace", "Save workspace…"),
       menu("undo", "Undo"),
+      menu("redo", "Redo"),
       menu("clear-all", "Clear all…"),
       menu("toggle-sidebar", "Show or hide the sidebar"),
+      // Resets and the "put back" commands (owner, feel test 25 Nov).
+      { id: "reset-zoom", title: "Reset zoom and pan", group: "Command", keys: "0", run: () => viewerRef.current?.resetZoomPan() },
+      { id: "reset-window", title: "Reset the window (auto contrast)", group: "Command", run: handleBaseAutoWindow },
+      { id: "full-window", title: "Window: full intensity range", group: "Command", run: handleBaseFullWindow },
+      { id: "collapse-sidebar", title: "Collapse the sidebar", group: "Command", run: collapseSidebar },
+      { id: "expand-sidebar", title: "Expand the sidebar", group: "Command", run: expandSidebar },
+      { id: "close-sections", title: "Close all sections", group: "Command", run: () => setAllSectionsOpen(false) },
+      { id: "open-sections", title: "Open all sections", group: "Command", run: () => setAllSectionsOpen(true) },
+      { id: "panels-home", title: "Put every panel back", group: "Command",
+        run: () => writePref("panelLayouts", layoutReducer(getPref("panelLayouts"), { type: "reset", preset: getPref("activePreset") || "default" })) },
+      { id: "toggle-radiological", title: "Switch radiological / neurological (R L, L R)", group: "Command", run: () => setRadiological((v) => !v) },
+      { id: "flip-nose", title: "Flip the sagittal view (nose left or right)", group: "Command", run: () => setSagittalNoseLeft((v) => !v) },
       menu("toggle-toolbar", "Show or hide the toolbar"),
       menu("preferences", "Preferences…"),
       menu("shortcuts", "Keyboard shortcuts", "?"),
@@ -2990,6 +3037,12 @@ export default function Dashboard() {
       )}
       <div className="relative flex min-h-0 w-full flex-1 overflow-hidden">
       <SplashScreen ready={viewerReady || baseLoadFailed} steps={splashSteps} />
+      {/* A page of its own over the whole window below the title bar, the
+          sidebar and toolbar frosted out of reach (owner, feel test 25 Nov). */}
+      {launchedPlain && !homeDismissed && viewerReady && (
+        <HomeScreen onOpenFiles={openDroppedFiles} onDismiss={dismissHome}
+          onOpenRecent={(file, fullPath) => handleBaseUpload(file, { fullPath })} />
+      )}
       <ContextMenu menu={ctxMenu.menu} onClose={ctxMenu.close} />
       {/* ============ SIDEBAR ============ */}
       {/* Collapsing squeezes the width to 0 and clips overflow rather than
@@ -3092,7 +3145,6 @@ export default function Dashboard() {
                   focus: { onClick: () => setFocusMode((v) => !v), title: "Focus mode (F)", icon: Maximize2, testId: "sidebar-focus" },
                   shortcuts: { onClick: () => setShowShortcuts(true), title: "Keyboard shortcuts (?)", icon: Keyboard, testId: "sidebar-shortcuts" },
                   preferences: { onClick: () => setShowPreferences(true), title: "Preferences", icon: Settings, testId: "sidebar-preferences" },
-                  sidebar: { onClick: collapseSidebar, title: "Collapse sidebar", icon: PanelLeftClose, testId: "sidebar-collapse-toggle" },
                 }[id];
                 const Icon = b.icon;
                 return (
@@ -3102,6 +3154,14 @@ export default function Dashboard() {
                   </button>
                 );
               })}
+              {/* Always here, set apart, in the same top corner as the rail's
+                  Expand button (owner, feel test 25 Nov: collapse was at the
+                  top and expand at the bottom). */}
+              <span className="mx-1 h-4 w-px flex-shrink-0 bg-border" />
+              <button type="button" onClick={collapseSidebar} className="icon-btn h-7 w-7 flex-shrink-0 text-foreground"
+                title="Collapse sidebar" aria-label="Collapse sidebar" data-testid="sidebar-collapse-toggle">
+                <PanelLeftClose size={16} />
+              </button>
             </div>
           </div>
 
@@ -3115,7 +3175,7 @@ export default function Dashboard() {
 [data-peek-nav] [data-testid="${railPeek}-toggle"], [data-peek-nav] [data-testid="${railPeek}-close"] { display: none; }
 [data-peek-nav] > [data-testid="${railPeek}"] { margin: 0; border-color: transparent; background: transparent; }`}</style>
           )}
-          <nav aria-label="Sections" className={`flex-1 overflow-y-auto thin-scroll px-2 py-2.5 ${customOrder ? "flex flex-col" : ""}`} data-peek-nav={peeking || undefined}
+          <nav ref={sectionsNavRef} aria-label="Sections" className={`flex-1 overflow-y-auto thin-scroll px-2 py-2.5 ${customOrder ? "flex flex-col" : ""}`} data-peek-nav={peeking || undefined}
             onContextMenu={openSectionMenu}>
           {!customOrder && <SidebarGroup>Volumes</SidebarGroup>}
           {/* === 1. Base Volume === */}
@@ -3197,7 +3257,7 @@ export default function Dashboard() {
 
           {/* === 2a. Draw / Mask (freehand + spherical ROI in one editable drawing) === */}
           <SidebarSection title="Draw mask" icon={PencilRuler} testId="section-drawing"
-            open={drawingSectionOpen} onOpenChange={setDrawingSectionOpen} keepMounted={taskToolbar}>
+            open={drawingSectionOpen} onOpenChange={setDrawingSectionOpen}>
             <DrawingPanel
               viewerRef={viewerRef}
               baseName={baseLabel}
@@ -3225,6 +3285,13 @@ export default function Dashboard() {
                 setDrawingSectionOpen(false);
                 setLesionSectionOpen(true);
                 scrollSectionIntoView("section-lesion");
+                // Its card opens in the inspector and comes into view there
+                // (owner, feel test 25 Nov).
+                if (inspectorOn) {
+                  openInInspector(id, "lesion");
+                  setTimeout(() => document.querySelector(`[data-testid="inspector-slot-${id}"]`)
+                    ?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 250);
+                }
                 return id;
               }}
               clearNonce={clearNonce}
@@ -3237,7 +3304,6 @@ export default function Dashboard() {
               scrollIntoView={() => scrollSectionIntoView("section-drawing")}
               drawTogglePending={drawTogglePending}
               onDrawToggleHandled={() => setDrawTogglePending(false)}
-              onTaskState={taskToolbar ? setTaskState : undefined}
             />
           </SidebarSection>
 
@@ -3518,6 +3584,16 @@ export default function Dashboard() {
             title={process.env.REACT_APP_VERSION ? `MRLatte ${process.env.REACT_APP_VERSION}` : "MRLatte"}
             className="mb-2 h-7 w-7 flex-shrink-0 rounded-[7px] object-cover"
           />
+          {/* At the top, where Collapse sidebar is in the open sidebar. */}
+          <button
+            onClick={expandSidebar}
+            className="icon-btn mb-1.5 h-8 w-8 flex-shrink-0 text-foreground"
+            title="Expand sidebar"
+            aria-label="Expand sidebar"
+            data-testid="sidebar-expand-toggle"
+          >
+            <PanelLeftOpen size={17} />
+          </button>
           {(customOrder ? [...sidebarSections].sort((a, b) => a.order - b.order) : sidebarSections).map((s) => {
             const Icon = s.icon;
             const on = railPeek === s.testId;
@@ -3560,15 +3636,6 @@ export default function Dashboard() {
             {modulesAbsent && (
               <span className="absolute bottom-1 right-1 h-1.5 w-1.5 rounded-full bg-warn shadow-[0_0_0_2px_hsl(var(--panel))]" />
             )}
-          </button>
-          <button
-            onClick={expandSidebar}
-            className="icon-btn h-8 w-8 flex-shrink-0"
-            title="Expand sidebar"
-            aria-label="Expand sidebar"
-            data-testid="sidebar-expand-toggle"
-          >
-            <PanelLeftOpen size={17} />
           </button>
         </nav>
       )}
@@ -3637,7 +3704,7 @@ export default function Dashboard() {
           ref={toolbarCrowdingRef}
           data-vertical={vertical ? "" : undefined} data-expanded={vertical && toolbarExpanded ? "" : undefined}
           data-side={docked || undefined}
-          className={`toolbar flex min-h-12 flex-wrap items-center gap-[3px] bg-panel p-2 ${vertical ? "" : "justify-center"} ${
+          className={`toolbar flex min-h-12 flex-wrap items-center gap-[3px] bg-panel p-2 ${
             floating ? ""
             : vertical ? `h-full ${docked === "left" ? "border-r" : "border-l"} border-border`
             : docked === "bottom" ? "border-t border-border"
@@ -3650,16 +3717,6 @@ export default function Dashboard() {
               {toolbarExpanded === (docked === "left") ? <ChevronsLeft size={15} /> : <ChevronsRight size={15} />}
             </button>
           )}
-          {taskToolbar && <ToolModeButton mode={toolMode} target={toolSuggested} onToggle={toggleToolMode} />}
-          <div key={toolMode} className={taskToolbar ? "tool-stage flex min-w-0 flex-1 flex-wrap items-center gap-[3px]" : "contents"}
-            data-from={taskToolbar ? toolSweep || undefined : undefined} data-testid={taskToolbar ? "tool-stage" : undefined}>
-          {/* The tools sit together in the middle of the bar (owner, 12 Nov). */}
-          <div className={taskToolbar ? `tool-set flex min-w-0 flex-1 flex-wrap items-center gap-[3px] ${vertical ? "" : "justify-center"}` : "contents"}>
-          {toolMode === "tracing" ? (
-            <TracingTools activeTool={activeTool} brushMode={brushMode} task={taskState} />
-          ) : toolMode === "analysing" ? (
-            <AnalysingTools layer={inspectedLayer} onOpenReport={openReportFor} />
-          ) : (<>
           <div className="tb-seg">
             {SLICE_MODES.map((m) => {
               const Icon = m.icon;
@@ -3705,7 +3762,21 @@ export default function Dashboard() {
           >
             <NoseFlipIcon left={sagittalNoseLeft} />
           </button>
-          {/* Radiological / neurological and the theme moved to Preferences ▸ General (owner, 5 Nov). */}
+          {/* Radiological / neurological, back beside the nose button (owner,
+              feel test 25 Nov): it also shows at a glance which way left is.
+              The theme stays in Preferences ▸ General. */}
+          <button
+            onClick={() => setRadiological((v) => !v)}
+            className="tb-i w-auto px-1.5"
+            data-testid="radiological-toggle"
+            data-convention={radiological ? "radiological" : "neurological"}
+            title={radiological
+              ? "Radiological: the patient's right is on the screen's left (R L). Click for neurological (L R)."
+              : "Neurological: the patient's left is on the screen's left (L R). Click for radiological (R L)."}
+            aria-label={radiological ? "Radiological (R L); click for neurological" : "Neurological (L R); click for radiological"}
+          >
+            <span className="font-mono text-[11.5px] tracking-[0.12em]">{radiological ? "R L" : "L R"}</span>
+          </button>
           <span className="tb-sep" />
           {/* Right-drag mode: left-click is always crosshair (when not
               drawing); this toggle only changes what right-drag does: Window /
@@ -3747,7 +3818,8 @@ export default function Dashboard() {
               </button>
             )}
           </div>
-          <span className="tb-sep" />
+          {/* Not centred any more (owner, feel test 25 Nov: dropped). */}
+          <span className="flex-1" />
           {/* Jump the crosshair to a typed MNI coordinate. Routes through the
               shared setCrosshairMM navigation primitive (same as the atlas
               region buttons / visfAtlas jump / workspace restore). */}
@@ -3958,9 +4030,6 @@ export default function Dashboard() {
               </div>
             )}
           </div>
-          </>)}
-          </div>
-          </div>
         </div>
         );
         }}
@@ -3971,10 +4040,6 @@ export default function Dashboard() {
           onPointerDownCapture={onViewerPointerDown}
           onPointerUpCapture={onViewerPointerUp}
           onContextMenu={openViewerMenu}>
-          {launchedPlain && !homeDismissed && viewerReady && (
-            <HomeScreen onOpenFiles={openDroppedFiles} onDismiss={dismissHome}
-              onOpenRecent={(file, fullPath) => handleBaseUpload(file, { fullPath })} />
-          )}
           {startBase && (
             <NiivueViewer
               ref={viewerRef}
@@ -4044,22 +4109,29 @@ export default function Dashboard() {
           {/* Live lesion stats (Preferences ▸ Drawing, lib/drawingStats.js). */}
           {drawStats && (
             <div className="flex items-center gap-2 border border-border bg-black/75 px-2 py-1 font-mono text-[11px] text-muted-foreground rounded-md"
-              title="The drawing: its volume, how many axial slices it spans and its side. Preferences ▸ Drawing turns this off."
+              title={multiView
+                ? "The drawing: its volume and its side; each view shows how many of its slices the drawing spans. Preferences ▸ Drawing turns this off."
+                : "The drawing: its volume, how many sagittal, coronal and axial slices it spans, and its side. Preferences ▸ Drawing turns this off."}
               data-testid="lesion-live-stats">
               <span className="text-foreground">{drawStats.volumeCm3.toLocaleString(undefined, { maximumFractionDigits: drawStats.volumeCm3 < 10 ? 2 : 1 })} cm³</span>
-              <span>{drawStats.axialSlices} slice{drawStats.axialSlices === 1 ? "" : "s"}</span>
+              {!multiView && (
+                <span data-testid="lesion-live-slices">slices: sag {drawStats.slices.sagittal} · cor {drawStats.slices.coronal} · ax {drawStats.slices.axial}</span>
+              )}
               {lesionQcMni && <span>{drawStats.side === "both" ? "both sides" : drawStats.side}</span>}
             </div>
           )}
           </div>
           <FixPreviewBar viewerRef={viewerRef} />
+          {drawStats && multiView && (
+            <DrawSliceCounts wrapperRef={canvasWrapperRef} viewerRef={viewerRef} mm={crosshairMM} slices={drawStats.slices} />
+          )}
           {!focusMode && readoutMode === "beside" && (
             <BesideReadout wrapperRef={canvasWrapperRef} viewerRef={viewerRef} activeOrientation={activeOrientation}
               mm={crosshairMM} vox={crosshairVox} values={crosshairValues} labels={crosshairLabels} />
           )}
           {!focusMode && readoutMode === "chip" && (
             <Movable kind="readout" title="Readout">
-              {({ grip, floating, docked }) => {
+              {({ grip, floating, docked, dragProps }) => {
                 const stacked = docked === "left" || docked === "right";
                 const info = <CrosshairInfo bare={floating || !!docked} stacked={stacked} mm={crosshairMM} vox={crosshairVox} values={crosshairValues} labels={crosshairLabels} />;
                 if (floating) return info;
@@ -4067,7 +4139,8 @@ export default function Dashboard() {
                 // "too much chrome").
                 if (docked) {
                   return (
-                    <div className="group/ro relative overflow-hidden" data-testid="readout-docked">
+                    <div className={`group/ro relative overflow-hidden ${dragProps ? "cursor-grab" : ""}`} data-testid="readout-docked"
+                      title={dragProps ? "Drag to move the readout; double-click to put it back" : undefined} {...dragProps}>
                       {info}
                       {grip && <div className="absolute right-1 top-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover/ro:opacity-100">{grip}</div>}
                     </div>
@@ -4183,8 +4256,8 @@ export default function Dashboard() {
       <DockArea side="right" />
       </div>
 
-      {/* The inspector: the selected layer's settings (lib/inspector.js). */}
-      {inspectorOn && inspected && (
+      {/* The inspector: the open layers' settings (lib/inspector.js). */}
+      {inspectorOn && inspectedLive.length > 0 && (
         <Movable kind="inspector" title="Layer settings" size={{ w: 320, h: 520 }}>
           {({ grip, floating, docked }) => (
             <aside aria-label="Layer settings"
@@ -4192,14 +4265,29 @@ export default function Dashboard() {
                 : "flex w-[320px] flex-shrink-0 flex-col border-l border-border bg-panel"}
               data-testid="inspector">
               {!floating && (
-                <div className="flex h-11 flex-shrink-0 items-center gap-2 border-b border-border pl-3.5 pr-2">
-                  <span className="cap flex-1 text-subtle">Layer settings</span>
+                <div className="flex h-11 flex-shrink-0 items-center gap-1 border-b border-border pl-3.5 pr-2">
+                  <span className="cap text-subtle">Layer settings</span>
+                  <span className="min-w-0 flex-1 truncate pl-1.5 text-[11.5px] text-subtle" title={inspectorSummary(inspectedLive)}
+                    data-testid="inspector-summary">{inspectorSummary(inspectedLive)}</span>
+                  <button type="button" className="icon-btn h-7 w-7 flex-shrink-0"
+                    onClick={() => setInspectorFold((f) => ({ open: !f.open, n: f.n + 1 }))}
+                    title={inspectorFold.open ? "Fold every card" : "Unfold every card"} aria-label={inspectorFold.open ? "Fold every card" : "Unfold every card"}
+                    data-testid="inspector-fold-all">
+                    {inspectorFold.open ? <ChevronsDownUp size={15} /> : <ChevronsUpDown size={15} />}
+                  </button>
                   {grip}
-                  <button type="button" className="icon-btn h-7 w-7" onClick={() => setInspected(null)}
-                    aria-label="Close layer settings" title="Close layer settings" data-testid="inspector-close"><X size={15} /></button>
+                  <button type="button" className="icon-btn h-7 w-7 flex-shrink-0" onClick={() => setInspected([])}
+                    aria-label="Close every card" title="Close every card" data-testid="inspector-close"><X size={15} /></button>
                 </div>
               )}
-              <div ref={setInspectorEl} className="inspector-body min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5 thin-scroll" />
+              <div className="inspector-body min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5 thin-scroll">
+                {inspectedLive.map(({ id }) => (
+                  <div key={id} ref={inspectorSlotRef(id)} {...inspectorDnd.itemProps(id)}
+                    className={`inspector-slot ${inspectorDnd.draggingId === id ? "opacity-50" : ""} ${
+                      inspectorDnd.overId === id && inspectorDnd.draggingId !== id ? "rounded-lg shadow-[0_-2px_0_0_hsl(var(--crema))]" : ""}`}
+                    data-testid={`inspector-slot-${id}`} />
+                ))}
+              </div>
             </aside>
           )}
         </Movable>
@@ -4220,6 +4308,7 @@ export default function Dashboard() {
       <CommandPalette open={showPalette} onClose={() => setShowPalette(false)} commands={paletteCommands} />
 
       {/* Keyboard shortcuts help overlay */}
+      <ScreenshotOptionsDialog open={showShotOptions} onClose={() => setShowShotOptions(false)} onTake={takeScreenshotWith} />
       {showShortcuts && (
         <div
           className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60"
@@ -4253,6 +4342,7 @@ export default function Dashboard() {
                 ["W", "Cycle drag mode (window/zoom/pan)"],
                 ["F", "Focus mode"],
                 ["S", "Screenshot"],
+                ["Shift + S", "Screenshot with options"],
                 ["D", "Toggle drawing mode"],
                 ["I", "Interpolate last 2 slices"],
                 ["Shift + I", "Interpolate all drawn slices"],

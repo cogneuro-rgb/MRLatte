@@ -146,10 +146,17 @@ export function createEffectsApi(ctx, { fxLayerRef }) {
   };
 
   return {
+    // Started once the layer has been drawn: called in the same task as the
+    // layer's upload (the heaviest work in the app), the whole animation ran
+    // while the window was frozen and was over before anything showed (feel
+    // test: "this doesn't really happen").
     fxBloom: () => {
-      const nv = nvRef.current;
-      const mm = nv && effectsOn() ? crosshairMM() : null;
-      if (mm) for (const t of tilesAt(nv, mm)) mark("fx-bloom", t.x, t.y, 260, 700);
+      if (!effectsOn()) return;
+      frame().then(frame).then(() => setTimeout(() => {
+        const nv = nvRef.current;
+        const mm = nv ? crosshairMM() : null;
+        if (mm) for (const t of tilesAt(nv, mm)) mark("fx-bloom", t.x, t.y, 300, 900);
+      }, 30));
     },
 
     fxGlideTo: glideTo,
@@ -190,7 +197,7 @@ export function createEffectsApi(ctx, { fxLayerRef }) {
       canvas.classList.add("fx-develop");
       const done = () => canvas.classList.remove("fx-develop");
       canvas.addEventListener("animationend", done, { once: true });
-      setTimeout(done, 900);
+      setTimeout(done, 1200);
     },
   };
 }

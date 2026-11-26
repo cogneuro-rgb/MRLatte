@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { tilesAt } from "@/lib/viewer/effects";
 import { CrosshairInfo } from "@/components/CrosshairInfo";
 
@@ -27,7 +27,13 @@ export const BesideReadout = ({ wrapperRef, viewerRef, activeOrientation, mm, vo
     if (!tile) { setAt(null); return; }
     const ox = canvas.offsetLeft, oy = canvas.offsetTop;
     const [rl, rt, rw, rh] = tile.rect || [0, 0, canvas.clientWidth, canvas.clientHeight];
-    setAt({ x: ox + tile.x, y: oy + tile.y, box: { l: ox + rl, t: oy + rt, r: ox + rl + rw, b: oy + rt + rh } });
+    // The tile, cut to what the wrapper actually shows (feel test: the tag was
+    // cut off at the sides of the screen).
+    const box = {
+      l: Math.max(ox + rl, 0), t: Math.max(oy + rt, 0),
+      r: Math.min(ox + rl + rw, wrap.clientWidth), b: Math.min(oy + rt + rh, wrap.clientHeight),
+    };
+    setAt({ x: ox + tile.x, y: oy + tile.y, box });
   }, [mm, activeOrientation, viewerRef, wrapperRef]);
 
   // Fade while scrolling or dragging in the viewer.
@@ -48,25 +54,33 @@ export const BesideReadout = ({ wrapperRef, viewerRef, activeOrientation, mm, vo
     };
   }, [wrapperRef]);
 
+  // The tag's real size, measured after it draws (a guess on the first frame
+  // put it in the wrong place).
+  const [size, setSize] = useState({ w: 190, h: 70 });
+  useLayoutEffect(() => {
+    const el = tagRef.current;
+    if (el && (el.offsetWidth !== size.w || el.offsetHeight !== size.h)) setSize({ w: el.offsetWidth, h: el.offsetHeight });
+  }, [at, mm, values, labels, size.w, size.h]);
+
   if (!at) return null;
   // Keep the tag inside its own tile, not just the viewer (it used to spill
   // into the neighbouring view): flip to the crosshair's other side near an
-  // edge, and if the tile is too small for it either way, pin it to the
-  // tile's top-left corner.
-  const w = tagRef.current?.offsetWidth || 260;
-  const h = tagRef.current?.offsetHeight || 80;
+  // edge, and where neither side has room, centre it on the crosshair along
+  // that axis, still inside. It used to jump to the tile's corner, far from
+  // the crosshair (feel test).
+  const { w, h } = size;
   const { box } = at;
-  const place = (p, lo, hi, size) => {
-    if (p + OFFSET + size <= hi - 4) return p + OFFSET;
-    if (p - OFFSET - size >= lo + 4) return p - OFFSET - size;
-    return lo + 4;
+  const place = (p, lo, hi, len) => {
+    if (p + OFFSET + len <= hi - 4) return p + OFFSET;
+    if (p - OFFSET - len >= lo + 4) return p - OFFSET - len;
+    return Math.max(lo + 4, Math.min(p - len / 2, hi - 4 - len));
   };
   const left = place(at.x, box.l, box.r, w);
   const top = place(at.y, box.t, box.b, h);
   return (
     <div ref={tagRef} className="ro-tag frosted pointer-events-none absolute z-20 rounded-[8px]"
       style={{ left, top, maxWidth: Math.max(60, box.r - box.l - 8), overflow: "hidden" }} data-faded={faded ? "" : undefined} data-testid="readout-tag">
-      <CrosshairInfo bare mm={mm} vox={vox} values={values} labels={labels} />
+      <CrosshairInfo bare stacked mm={mm} vox={vox} values={values} labels={labels} />
     </div>
   );
 };

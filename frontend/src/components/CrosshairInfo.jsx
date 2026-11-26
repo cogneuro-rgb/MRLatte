@@ -61,7 +61,7 @@ export const CrosshairInfo = ({ mm, vox, values = [], labels = {}, bare = false,
           {!stacked && <Activity size={12} className="flex-shrink-0 text-subtle" />}
           {visibleValues.map((v, i) => (
             <div key={`${v.name}-${i}`} className="flex flex-shrink-0 items-center gap-1.5">
-              <span className="cap max-w-[9ch] truncate text-subtle" title={v.name}>{v.name}</span>
+              <span className="cap max-w-[24ch] truncate text-subtle" title={v.name}>{v.name}</span>
               <span
                 className="ro-num inline-block min-w-[8ch] text-right text-[12px] text-foreground"
                 data-testid={`crosshair-val-${v.name}`}

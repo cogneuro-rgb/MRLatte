@@ -32,7 +32,7 @@ const Row = ({ title, hint, children }) => (
 const HEADER_BUTTON_NAMES = {
   modules: "Module store", sections: "Collapse all sections", theme: "Light / dark mode",
   search: "Search", screenshot: "Screenshot", focus: "Focus mode", shortcuts: "Keyboard shortcuts",
-  preferences: "Preferences", sidebar: "Collapse sidebar",
+  preferences: "Preferences",
 };
 
 const Group = ({ title, children }) => (
@@ -89,7 +89,6 @@ export const PreferencesDialog = ({ open, onOpenChange, now }) => {
   const [lowRes, setLowRes] = usePreference("lowResWhileRotating");
   const [perfInfo, setPerfInfo] = useState(false);
   const [readout, setReadout] = usePreference("readout");
-  const [taskToolbar, setTaskToolbar] = usePreference("taskToolbar");
   const [movable, setMovable] = usePreference("movablePanels");
   const [movableInspector, setMovableInspector] = usePreference("movableInspector");
   const [movableToolbar, setMovableToolbar] = usePreference("movableToolbar");
@@ -248,10 +247,6 @@ export const PreferencesDialog = ({ open, onOpenChange, now }) => {
           </div>
         </Group>
         <Group title="Panels">
-          <Row title="Task toolbar"
-            hint="A button at the left of the toolbar swaps the Viewing tools for the tools of the task at hand: tracing while you draw, analysing when a lesion or activation layer is selected. Off: the toolbar is as it has always been.">
-            <Switch checked={taskToolbar} onCheckedChange={setTaskToolbar} label="Task toolbar" testId="pref-task-toolbar" />
-          </Row>
           <Row title="Movable panels"
             hint="A small grip on a panel lets you drag it: drop it on a highlighted edge of the viewer to dock it there, or anywhere else to float it; double-click the grip to float it or put it back. Saved for each preset.">
             <Switch checked={movable} onCheckedChange={setMovable} label="Movable panels" testId="pref-movable-panels" />
@@ -320,7 +315,7 @@ export const PreferencesDialog = ({ open, onOpenChange, now }) => {
             label="Visual effects" testId="pref-visual-effects" />
         </Row>
         <Row title="Faster 3D while moving"
-          hint={`While you turn or zoom the 3D view, MRLatte draws it more coarsely only if frames run slow, then sharp again when you stop, as Blender does. Slices, measurements, screenshots and reports are always full quality.${performance ? " On while Performance mode is on." : ""}`}>
+          hint={`While you turn or zoom the 3D view, MRLatte draws it more coarsely (coarser still if frames run slow), then sharp again when you stop, as Blender does. Slices, measurements, screenshots and reports are always full quality.${performance ? " On while Performance mode is on." : ""}`}>
           <Switch checked={lowRes || performance} onCheckedChange={setLowRes} disabled={performance}
             label="Faster 3D while moving" testId="pref-lowres-rotate" />
         </Row>

@@ -32,7 +32,7 @@ export const DEFAULT_PREFS = {
   visualEffects: true,
   // How much of the app shows, blurred, through menus, dialogs and floating
   // panels (0 = solid); hooks/useWindowLook.js.
-  transparency: 20,
+  transparency: 50,
   // Off: transparency, frosted menus and the visual effects, all at once.
   performanceMode: false,
   // A system notification when a long job ends while MRLatte isn't in front.
@@ -46,10 +46,9 @@ export const DEFAULT_PREFS = {
   // The crosshair readout: "chip" (a frosted chip in the viewer's bottom-left
   // corner) or "beside" (a small tag next to the crosshair on the active 2D tile).
   readout: "chip",
-  // Preferences ▸ Panels. The task toolbar (a mode button swaps the Viewing tools
-  // for the tools of the task at hand) and movable panels (a grip to dock or
-  // float a panel), each with its own switch per kind; all off by default.
-  taskToolbar: false,
+  // Preferences ▸ Panels. Movable panels (a grip to dock or float a panel),
+  // with its own switch per kind; off by default. (The task toolbar that was
+  // here was dropped after the feel test, 25 Nov.)
   movablePanels: false,
   movableInspector: true,
   movableToolbar: true,
@@ -65,12 +64,21 @@ export const DEFAULT_PREFS = {
   density: "comfortable",
   // Screenshots: saved straight to Pictures/MRLatte (false) or a save dialog.
   screenshotAsk: false,
+  // Shift+S, a screenshot with choices (ScreenshotOptionsDialog): the
+  // crosshair in it or not, and its colour ("" = as in the viewer), the
+  // caption bar, and the crosshair's MNI coordinates in that caption.
+  screenshotCrosshair: true,
+  screenshotCrosshairColor: "",
+  screenshotCaption: true,
+  screenshotCoords: false,
   // Preferences ▸ Sidebar (lib/sections.js ids): a custom order ([] = the
   // default order, with its group headings) and the sections left out.
   sectionOrder: [],
   hiddenSections: [],
   // The buttons in the sidebar's top row (owner, 10 Nov), from HEADER_BUTTON_IDS.
-  headerButtons: ["modules", "sections", "sidebar"],
+  // Defaults from the feel test (25 Nov). Collapse sidebar is no longer one of
+  // them: it is always there, at the row's end.
+  headerButtons: ["modules", "sections", "theme", "focus", "preferences"],
   // Presets (lib/presets.js): the one in use, edited built-ins, your own.
   activePreset: "",
   presetEdits: {},
@@ -86,14 +94,15 @@ export const DEFAULT_PREFS = {
 export const PREF_CHOICES = {
   startLayout: ["multiplanar", "render", "axial", "coronal", "sagittal", "mosaic"],
   crosshairColor: ["white", "red", "yellow", "cyan", "green"],
+  screenshotCrosshairColor: ["", "white", "red", "yellow", "cyan", "green"],
   density: ["comfortable", "compact"],
   readout: ["chip", "beside"],
 };
 // The sidebar header's buttons, in the order they show (Dashboard draws them):
 // the module store, collapse/expand all sections, light/dark mode, the command
-// palette, screenshot, focus mode, keyboard shortcuts, Preferences, and
-// collapse the sidebar.
-export const HEADER_BUTTON_IDS = ["modules", "sections", "theme", "search", "screenshot", "focus", "shortcuts", "preferences", "sidebar"];
+// palette, screenshot, focus mode, keyboard shortcuts and Preferences. (Collapse
+// the sidebar is always there.)
+export const HEADER_BUTTON_IDS = ["modules", "sections", "theme", "search", "screenshot", "focus", "shortcuts", "preferences"];
 // List preferences: arrays of ids from this list.
 export const PREF_LISTS = {
   sectionOrder: SECTION_IDS,

@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { GripVertical, Undo2 } from "lucide-react";
 import { usePreference } from "@/lib/preferences";
 import {
-  DOCK_RANGE, HOME, SIDES, canDock, clampFloat, dockSizeOf, dockZones, dockedOn, dropIndex, hitDock, layoutReducer,
+  DOCK_RANGE, HOME, SIDES, canDock, clampFloat, dockSizeOf, dockZones, dockedOn, dropIndex, hitDock, lanesOf, layoutReducer,
   placementOf, snapMove, snapResize, splitWeights,
 } from "@/lib/panelLayout";
 
@@ -11,7 +11,9 @@ import {
 // lib/panelLayout.js). A panel has a grip; dragging it shows the dock targets
 // on the viewer's four edges. Dropped on one (or on a dock area already on
 // screen, at the place the line shows) it docks there, stacked with the
-// panels already in that area; dropped anywhere else it floats as a card
+// panels already in that area, or beside them in a lane of its own when
+// dropped on a docked panel's outer third or on the viewer's edge next to the
+// area; dropped anywhere else it floats as a card
 // that moves by its header, resizes from its edges and corners, and snaps to
 // the window, the viewer, the dock areas and the other cards. Double-click a
 // grip or a card's header to put the panel back home. Esc while dragging
@@ -54,9 +56,13 @@ const viewerRect = () => document.querySelector('[data-testid="viewer-main"]')?.
 const areaRects = () => Object.fromEntries(
   [...document.querySelectorAll("[data-dock-area]")].map((el) => [el.dataset.dockArea, el.getBoundingClientRect()]),
 );
+// The other panels in a dock area, with the lane each is in on screen.
 const slotRects = (side, except) => [...document.querySelectorAll(`[data-dock-area="${side}"] [data-dock-slot]`)]
   .filter((el) => el.dataset.dockSlot !== except)
-  .map((el) => el.getBoundingClientRect());
+  .map((el) => ({ lane: Number(el.dataset.dockLane) || 0, rect: el.getBoundingClientRect() }));
+// Which lane of an area is next to the viewer (lanes run left to right, or
+// top to bottom): a drop on the viewer's edge starts a lane there.
+const INNER_FIRST = { right: true, bottom: true, left: false, top: false };
 // Where the pointer sits on a floating card's header when it is dropped.
 const GRIP_DX = 16;
 const GRIP_DY = 14;
@@ -97,18 +103,47 @@ export function dockTargetAt(kind, x, y, strip) {
   const dock = hitDock(x, y, viewerRect(), strip, areas);
   if (!dock || !canDock(kind, dock)) return null;
   if (kind === "toolbar") return { type: "dock", dock };
-  const slots = slotRects(dock, kind);
-  const index = dropIndex(dock, slots, x, y);
   const area = areas[dock];
-  let line = null;
-  if (area && slots.length) {
-    const vertical = dock === "left" || dock === "right";
-    const at = index < slots.length ? (vertical ? slots[index].top : slots[index].left)
-      : (vertical ? slots[slots.length - 1].bottom : slots[slots.length - 1].right);
-    line = vertical ? { left: area.left, top: at - 1, width: area.width, height: 3 }
-      : { left: at - 1, top: area.top, width: 3, height: area.height };
+  const slots = slotRects(dock, kind);
+  if (!area || !slots.length) return { type: "dock", dock, lane: 0, index: 0, line: null };
+  const vertical = dock === "left" || dock === "right";
+  // The lanes on screen (without the panel being moved), and how far each
+  // reaches across the area.
+  const ids = [...new Set(slots.map((s) => s.lane))].sort((a, b) => a - b);
+  const lanes = ids.map((id) => slots.filter((s) => s.lane === id).map((s) => s.rect));
+  const across = lanes.map((rs) => vertical
+    ? [Math.min(...rs.map((r) => r.left)), Math.max(...rs.map((r) => r.right))]
+    : [Math.min(...rs.map((r) => r.top)), Math.max(...rs.map((r) => r.bottom))]);
+  const lineAcross = (at) => (vertical ? { left: at - 1, top: area.top, width: 3, height: area.height }
+    : { left: area.left, top: at - 1, width: area.width, height: 3 });
+  const p = vertical ? x : y;
+  const overArea = x >= area.left && x <= area.right && y >= area.top && y <= area.bottom;
+  // On the viewer's edge beside the area: a new lane next to the viewer.
+  if (!overArea) {
+    const inner = INNER_FIRST[dock];
+    return { type: "dock", dock, lane: inner ? 0 : lanes.length, newLane: true,
+      line: lineAcross(inner ? across[0][0] : across[lanes.length - 1][1]) };
   }
-  return { type: "dock", dock, index, line };
+  let li = 0;
+  let best = Infinity;
+  across.forEach(([a, b], i) => {
+    const d = p < a ? a - p : p > b ? p - b : 0;
+    if (d < best) { best = d; li = i; }
+  });
+  const [a, b] = across[li];
+  const f = b > a ? (p - a) / (b - a) : 0.5;
+  // The outer thirds of a lane: a lane of its own beside it.
+  if (f < 0.3 || f > 0.7) {
+    const after = f > 0.7;
+    return { type: "dock", dock, lane: li + (after ? 1 : 0), newLane: true, line: lineAcross(after ? b : a) };
+  }
+  // The middle: into that lane's stack, at the line.
+  const rs = lanes[li];
+  const index = dropIndex(dock, rs, x, y);
+  const at = index < rs.length ? (vertical ? rs[index].top : rs[index].left)
+    : (vertical ? rs[rs.length - 1].bottom : rs[rs.length - 1].right);
+  const line = vertical ? { left: a, top: at - 1, width: b - a, height: 3 } : { left: at - 1, top: a, width: 3, height: b - a };
+  return { type: "dock", dock, lane: li, index, line };
 }
 
 /**
@@ -165,7 +200,10 @@ export function useGripDrag({ title, kind, extraTarget, onDrop }) {
 
 /** The usual drop: into a dock, or floating where it was let go. */
 export function dropPanel(dispatch, target, p, size) {
-  if (target?.type === "dock") { dispatch({ type: "dock", dock: target.dock, index: target.index }); return; }
+  if (target?.type === "dock") {
+    dispatch({ type: "dock", dock: target.dock, lane: target.lane, index: target.index, newLane: target.newLane });
+    return;
+  }
   const pos = floatAt(p, { w: size?.w || 320, h: size?.h || 240 });
   dispatch({ type: "float", x: pos.x, y: pos.y });
 }
@@ -230,7 +268,14 @@ export function Movable({ kind, title, size, children }) {
       <>
         {into && createPortal(
           <div data-movable={kind} data-docked={side} className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {children({ grip, floating: false, docked: side })}
+            {children({ grip, floating: false, docked: side,
+              // The whole docked panel can be dragged too, not only its grip
+              // (feel test: a readout docked at the top couldn't be moved again).
+              // (Its own grip handles its own presses.)
+              dragProps: allowed ? {
+                onPointerDown: (e) => { if (!e.target.closest("button")) onGripDown(e); },
+                onDoubleClick: (e) => { if (!e.target.closest("button")) onGripDouble(e); },
+              } : null })}
           </div>, into)}
         {overlay}
       </>
@@ -295,6 +340,10 @@ export function DockArea({ side }) {
   if (!stack.length) return null;
 
   const vertical = side === "left" || side === "right";
+  const lanes = lanesOf(stack);
+  // Only panels that keep their own size (the readout): the area fits them
+  // rather than keeping its set thickness (feel test: "shrink to it").
+  const fitted = stack.every((d) => NATURAL.has(d.kind));
   const size = liveSize ?? dockSizeOf(layouts, preset, side);
   const weightOf = (d) => liveWeights?.[d.kind] ?? d.weight;
   const commit = (action) => setLayouts(layoutReducer(layoutsRef.current, { preset, ...action }));
@@ -327,8 +376,9 @@ export function DockArea({ side }) {
     const sign = side === "left" || side === "top" ? 1 : -1;
     const [lo, hi] = DOCK_RANGE[side];
     let last = from;
+    // `size` is per lane: the edge moves all of them, so each gets a share.
     const move = (ev) => {
-      last = Math.min(hi, Math.max(lo, from + sign * ((vertical ? ev.clientX : ev.clientY) - start)));
+      last = Math.min(hi, Math.max(lo, from + sign * ((vertical ? ev.clientX : ev.clientY) - start) / lanes.length));
       setLiveSize(last);
     };
     track(move, (keep) => {
@@ -338,11 +388,11 @@ export function DockArea({ side }) {
   };
 
   // Drag a divider: how the two panels either side of it share their room.
-  const onDividerDown = (i) => (e) => {
+  const onDividerDown = (lane, i) => (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
-    const a = stack[i - 1];
-    const b = stack[i];
+    const a = lane[i - 1];
+    const b = lane[i];
     const ea = ctx.slots[a.kind];
     const eb = ctx.slots[b.kind];
     if (!ea || !eb) return;
@@ -371,29 +421,40 @@ export function DockArea({ side }) {
   }[side];
   return (
     <div data-dock-area={side} data-testid={`dock-${side}`}
-      className={`dock-area relative flex ${vertical ? "flex-col" : "flex-row"} ${edge} border-border bg-panel`}
-      // Its size, but it gives way (down to a minimum) before the viewer does
-      // in a small window.
-      style={vertical ? { flex: `0 1 ${size}px`, minWidth: Math.min(size, 160) }
-        : { flex: `0 1 ${size}px`, minHeight: Math.min(size, 64) }}>
-      {stack.map((d, i) => {
-        const natural = NATURAL.has(d.kind);
-        const resizable = i > 0 && !natural && !NATURAL.has(stack[i - 1].kind);
-        return (
-          <React.Fragment key={d.kind}>
-            {i > 0 && (resizable ? (
-              <div role="separator" aria-orientation={vertical ? "horizontal" : "vertical"}
-                className={`dock-divider flex-shrink-0 ${vertical ? "h-[5px] cursor-row-resize" : "w-[5px] cursor-col-resize"}`}
-                onPointerDown={onDividerDown(i)} data-testid={`dock-divider-${side}-${i}`} />
-            ) : <div className={`flex-shrink-0 bg-border ${vertical ? "h-px" : "w-px"}`} />)}
-            <div ref={slotRef(d.kind)} data-dock-slot={d.kind}
-              className="flex min-h-0 min-w-0 flex-col overflow-hidden"
-              style={natural ? { flex: "0 0 auto" } : { flex: `${weightOf(d)} 1 0`, [vertical ? "minHeight" : "minWidth"]: 48 }} />
-          </React.Fragment>
-        );
-      })}
-      <div className={`dock-edge absolute z-10 ${handle}`} onPointerDown={onEdgeDown}
-        aria-label={`Resize the panels ${SIDE_LABEL[side]}`} data-testid={`dock-edge-${side}`} />
+      className={`dock-area relative flex ${vertical ? "flex-row" : "flex-col"} ${edge} border-border bg-panel`}
+      // Its size (one thickness per lane), but it gives way (down to a
+      // minimum) before the viewer does in a small window.
+      style={fitted ? { flex: "0 0 auto" }
+        : vertical ? { flex: `0 1 ${size * lanes.length}px`, minWidth: Math.min(size, 160) }
+          : { flex: `0 1 ${size * lanes.length}px`, minHeight: Math.min(size, 64) }}>
+      {lanes.map((lane, li) => (
+        <React.Fragment key={lane[0].kind}>
+          {li > 0 && <div className={`flex-shrink-0 bg-border ${vertical ? "w-px" : "h-px"}`} />}
+          <div className={`flex min-h-0 min-w-0 ${vertical ? "flex-col" : "flex-row"}`} style={{ flex: fitted ? "0 0 auto" : "1 1 0" }}
+            data-testid={`dock-lane-${side}-${li}`}>
+            {lane.map((d, i) => {
+              const natural = NATURAL.has(d.kind);
+              const resizable = i > 0 && !natural && !NATURAL.has(lane[i - 1].kind);
+              return (
+                <React.Fragment key={d.kind}>
+                  {i > 0 && (resizable ? (
+                    <div role="separator" aria-orientation={vertical ? "horizontal" : "vertical"}
+                      className={`dock-divider flex-shrink-0 ${vertical ? "h-[5px] cursor-row-resize" : "w-[5px] cursor-col-resize"}`}
+                      onPointerDown={onDividerDown(lane, i)} data-testid={`dock-divider-${side}-${li}-${i}`} />
+                  ) : <div className={`flex-shrink-0 bg-border ${vertical ? "h-px" : "w-px"}`} />)}
+                  <div ref={slotRef(d.kind)} data-dock-slot={d.kind} data-dock-lane={li}
+                    className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                    style={natural ? { flex: "0 0 auto" } : { flex: `${weightOf(d)} 1 0`, [vertical ? "minHeight" : "minWidth"]: 48 }} />
+                </React.Fragment>
+              );
+            })}
+          </div>
+        </React.Fragment>
+      ))}
+      {!fitted && (
+        <div className={`dock-edge absolute z-10 ${handle}`} onPointerDown={onEdgeDown}
+          aria-label={`Resize the panels ${SIDE_LABEL[side]}`} data-testid={`dock-edge-${side}`} />
+      )}
     </div>
   );
 }
@@ -429,7 +490,7 @@ function DragOverlay({ drag, title, kind, strip }) {
       )}
       <div className="frosted pointer-events-none fixed z-[91] rounded-md px-2.5 py-1 text-[12px] text-foreground"
         style={{ left: drag.x + 12, top: drag.y + 12 }}>
-        {title}{t?.dock ? ` · ${kind === "toolbar" && t.dock === "top" ? "back above the viewer" : SIDE_LABEL[t.dock]}` : t?.type === "reorder" ? " · move here" : ""}
+        {title}{t?.dock ? ` · ${kind === "toolbar" && t.dock === "top" ? "back above the viewer" : SIDE_LABEL[t.dock]}${t.newLane ? ", beside" : ""}` : t?.type === "reorder" ? " · move here" : ""}
       </div>
     </>
   );

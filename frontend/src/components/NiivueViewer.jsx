@@ -1985,7 +1985,10 @@ const NiivueViewer = forwardRef(function NiivueViewer(
     const startInteraction = () => {
       const nv = nvRef.current;
       if (active || !nv || !qualityOn()) return;
-      const minLevel = getPref("performanceMode") ? 1 : 0;
+      // Switched on, it is always coarser while turning, not only when frames
+      // run slow: on a fast machine it never showed and saved nothing (feel
+      // test 25 Nov: "it could look worse and be even less expensive").
+      const minLevel = getPref("performanceMode") ? 2 : 1;
       if (!ctl || ctlMin !== minLevel) { ctl = createQualityController({ minLevel }); ctlMin = minLevel; }
       active = true;
       let applied = ctl.start();

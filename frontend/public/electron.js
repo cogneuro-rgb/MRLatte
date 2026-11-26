@@ -23,6 +23,11 @@ if (process.env.MRLATTE_USER_DATA_DIR) {
   try { app.setPath("userData", process.env.MRLATTE_USER_DATA_DIR); } catch (_e) { /* keep the default */ }
 }
 
+// Windows names a notification's sender by the app's ID; without this it is
+// Electron's fallback, "electron.app.MRLatte" (feel test). Same ID as the
+// installer's Start-menu shortcut (package.json build.appId).
+if (process.platform === "win32") app.setAppUserModelId("com.mrlatte.desktop");
+
 // Linux AppImage: Chromium's sandbox needs a setuid helper (an AppImage can't
 // carry one) or unprivileged user namespaces, which Ubuntu 24.04 turns off for
 // unconfined apps, so the AppImage would not start there at all. Its windows
@@ -991,7 +996,7 @@ nativeTheme.on("updated", refreshTitleBarOverlays);
 // The first window starts small, just the loading screen (owner, 12 Nov), and
 // grows to FULL_SIZE once the app says its viewer is ready (mrlatte:appReady),
 // or LOADING_GROW_MS after the app loaded if it never says so.
-const LOADING_SIZE = { width: 560, height: 380 };
+const LOADING_SIZE = { width: 560, height: 480 };
 const FULL_SIZE = { width: 1600, height: 1000 };
 const LOADING_GROW_MS = 20000;
 

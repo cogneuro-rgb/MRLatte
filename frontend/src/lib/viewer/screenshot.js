@@ -43,12 +43,14 @@ export function createScreenshotApi(ctx, ensureStill) {
       if (!nv) return;
       ensureStill?.();
       const caption = opts.caption;
-      if (!caption) { nv.saveScene("mrlatte-scene.png"); return; }
+      // `noCaption` (the screenshot options): the view alone, saved the same way.
+      const bar = !opts.noCaption;
+      if (!caption && bar) { nv.saveScene("mrlatte-scene.png"); return; }
       try {
         nv.drawScene(); // ensure the backing buffer is current for readback
         const src = canvasRef.current;
         if (!src) { nv.saveScene("mrlatte-scene.png"); return; }
-        const capH = Math.max(30, Math.round(src.height * 0.05));
+        const capH = bar ? Math.max(30, Math.round(src.height * 0.05)) : 0;
         const out = document.createElement("canvas");
         out.width = src.width;
         out.height = src.height + capH;
@@ -56,17 +58,19 @@ export function createScreenshotApi(ctx, ensureStill) {
         ctx.fillStyle = "#000";
         ctx.fillRect(0, 0, out.width, out.height);
         ctx.drawImage(src, 0, 0);            // GL canvas (same synchronous frame)
-        ctx.fillStyle = "#111";
-        ctx.fillRect(0, src.height, out.width, capH);
-        const fontPx = Math.round(capH * 0.42);
-        ctx.font = `${fontPx}px sans-serif`;
-        ctx.textBaseline = "middle";
-        ctx.fillStyle = "#e5e5e5";
-        ctx.textAlign = "left";
-        ctx.fillText(String(caption).slice(0, 80), 14, src.height + capH / 2);
-        ctx.textAlign = "right";
-        ctx.fillStyle = "#a1a1a1";
-        ctx.fillText(new Date().toLocaleString(), out.width - 14, src.height + capH / 2);
+        if (bar) {
+          ctx.fillStyle = "#111";
+          ctx.fillRect(0, src.height, out.width, capH);
+          const fontPx = Math.round(capH * 0.42);
+          ctx.font = `${fontPx}px sans-serif`;
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "#e5e5e5";
+          ctx.textAlign = "left";
+          ctx.fillText(String(caption).slice(0, 110), 14, src.height + capH / 2);
+          ctx.textAlign = "right";
+          ctx.fillStyle = "#a1a1a1";
+          ctx.fillText(new Date().toLocaleString(), out.width - 14, src.height + capH / 2);
+        }
         // The corner thumbnail (opts.onSaved): a small copy, as a data URL so
         // there is no object URL to revoke when the toast goes.
         const tw = 240;

@@ -1,8 +1,8 @@
 import React, { useContext, useEffect, useRef, useState, useCallback } from "react";
-import { Eye, EyeOff, Trash2, ChevronDown, ChevronUp, ChevronRight, Pencil, Download, Scissors, Copy, FileText, Lock, LockOpen, StickyNote } from "lucide-react";
+import { Eye, EyeOff, Trash2, ChevronDown, ChevronUp, ChevronRight, Pencil, Download, Scissors, Copy, FileText, Lock, LockOpen, StickyNote, X } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
 import { takeFresh } from "@/lib/viewer/effects";
-import { InspectorContext } from "@/lib/inspector";
+import { InspectorContext, kindInfo } from "@/lib/inspector";
 import { createPortal } from "react-dom";
 import { niceStep } from "@/lib/sliderMath";
 import { windowFromLevelWidth } from "@/lib/windowDrag";
@@ -235,6 +235,11 @@ const LayerCard = ({
   inspectorRow = false,
   inspectorSelected = false,
   onInspect,
+  // In the inspector: what kind of layer it is (an icon, named on hover), its
+  // own × and "fold every card" ({ open, n }).
+  inspectorKind,
+  onInspectorClose,
+  foldAll,
   layer,
   visible,
   opacity,
@@ -319,6 +324,13 @@ const LayerCard = ({
   // Controls whether the advanced section (threshold, colormap, atlas) is shown.
   // Collapses by default to keep the sidebar compact when many layers are loaded.
   const [expanded, setExpanded] = useState(defaultExpanded);
+  // The inspector's "fold every card": acts on each new request only.
+  const foldSeen = useRef(foldAll?.n);
+  useEffect(() => {
+    if (!foldAll || foldAll.n === foldSeen.current) return;
+    foldSeen.current = foldAll.n;
+    setExpanded(foldAll.open);
+  }, [foldAll]);
   const cardMenu = useContextMenu();
   // Sidebar declutter: the notes field shows once there is a note, or after
   // the note button is pressed; an empty one folds away again on leaving it.
@@ -502,6 +514,13 @@ const LayerCard = ({
           {notes && <StickyNote size={12} className="flex-shrink-0 text-subtle" role="img" aria-label="Has a note" />}
           <ChevronRight size={14} className="flex-shrink-0" />
         </button>
+        {/* A hidden, folded card in the inspector keeps its own ×. */}
+        {onInspectorClose && (
+          <button type="button" onClick={onInspectorClose} className="icon-btn h-6 w-6 flex-shrink-0"
+            title="Close this card (the layer stays)" aria-label={`Close ${layer.name}'s card`} data-testid={`inspector-close-${layer.id}`}>
+            <X size={13} />
+          </button>
+        )}
       </div>
     );
   }
@@ -521,6 +540,15 @@ const LayerCard = ({
           expand). */}
       <div>
         <div className="flex items-start gap-2">
+          {inspectorKind && (() => {
+            const { icon: KindIcon, label } = kindInfo(inspectorKind);
+            return (
+              <span className="mt-[1px] flex-shrink-0 cursor-grab text-muted-foreground" title={`${label} (drag to reorder)`}
+                role="img" aria-label={label} data-testid={`kind-${layer.id}`} data-kind={inspectorKind}>
+                <KindIcon size={14} />
+              </span>
+            );
+          })()}
           <span
             className="keep-colours mt-[3px] h-3 w-3 flex-shrink-0 rounded-[3px]"
             style={{ background: activeGrad }}
@@ -533,6 +561,12 @@ const LayerCard = ({
           >
             {layer.name}
           </div>
+          {onInspectorClose && (
+            <button type="button" onClick={onInspectorClose} className="icon-btn -mr-1 -mt-1 h-6 w-6 flex-shrink-0"
+              title="Close this card (the layer stays)" aria-label={`Close ${layer.name}'s card`} data-testid={`inspector-close-${layer.id}`}>
+              <X size={13} />
+            </button>
+          )}
         </div>
         <div className="mt-0.5 flex items-center gap-0.5 pl-5">
           <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-subtle" title={layer.description}>
@@ -892,18 +926,23 @@ const LayerCard = ({
   );
 };
 
-// With the inspector on, the sidebar keeps the row and the selected layer's
-// full card opens in the panel on the right (a portal, so every caller stays
-// as it is). Without it, the inline card as always.
-export const LayerControlAdvanced = (props) => {
+// With the inspector on, the sidebar keeps the row and an open layer's full
+// card shows in the panel on the right (a portal into its slot there, so every
+// caller stays as it is). Without it, the inline card as always. `kind`: what
+// the caller holds (atlas, base, retinotopy); else the layer's own type.
+export const LayerControlAdvanced = ({ kind, ...props }) => {
   const insp = useContext(InspectorContext);
   if (!insp?.enabled) return <LayerCard {...props} />;
-  const selected = insp.selectedId === props.layer.id;
+  const k = kind || props.layer.type || "layer";
+  const open = insp.isOpen(props.layer.id);
+  const slot = open ? insp.slotFor(props.layer.id) : null;
   return (
     <>
-      <LayerCard {...props} inspectorRow inspectorSelected={selected}
-        onInspect={() => insp.select(selected ? null : props.layer.id)} />
-      {selected && insp.target && createPortal(<LayerCard {...props} defaultExpanded />, insp.target)}
+      <LayerCard {...props} inspectorRow inspectorSelected={open}
+        onInspect={() => insp.toggle(props.layer.id, k)} />
+      {slot && createPortal(
+        <LayerCard {...props} defaultExpanded inspectorKind={k} foldAll={insp.foldAll}
+          onInspectorClose={() => insp.close(props.layer.id)} />, slot)}
     </>
   );
 };

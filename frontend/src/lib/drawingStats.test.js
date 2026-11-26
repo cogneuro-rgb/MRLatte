@@ -17,7 +17,7 @@ test("volume, slices spanned and side of a left-sided block", () => {
   const s = drawingStats(bm, dims, 8, toMM);
   expect(s.voxels).toBe(3 * 2 * 3);
   expect(s.volumeCm3).toBeCloseTo((18 * 8) / 1000);
-  expect(s.axialSlices).toBe(3);
+  expect(s.slices).toEqual({ sagittal: 3, coronal: 2, axial: 3 });
   expect(s.side).toBe("left");
   expect(s.centreMM[0]).toBeCloseTo((3 - 10) * 2);
 });
@@ -27,5 +27,12 @@ test("a drawing across the midline is on both sides; skipped slices are not coun
   set(bm, 8, 10, 5); set(bm, 12, 10, 5); set(bm, 12, 10, 9);
   const s = drawingStats(bm, dims, 8, toMM);
   expect(s.side).toBe("both");
-  expect(s.axialSlices).toBe(2);
+  expect(s.slices.axial).toBe(2);
+});
+
+test("one disc drawn on a coronal slice spans one coronal slice, many axial ones", () => {
+  const bm = grid();
+  for (let k = 2; k < 18; k++) for (let i = 2; i < 18; i++) set(bm, i, 7, k);
+  const s = drawingStats(bm, dims, 8, toMM);
+  expect(s.slices).toEqual({ sagittal: 16, coronal: 1, axial: 16 });
 });

@@ -790,9 +790,9 @@ canvas.niivue-canvas:focus-visible {
 /* Home screen (HomeScreen.jsx): over the viewer on a plain start, the
    template dimmed and softly blurred behind it; no blur in Performance mode. */
 .home-screen {
-    background: hsl(var(--background) / 0.55);
-    -webkit-backdrop-filter: blur(6px);
-    backdrop-filter: blur(6px);
+    background: hsl(var(--background) / 0.72);
+    -webkit-backdrop-filter: blur(14px) saturate(0.9);
+    backdrop-filter: blur(14px) saturate(0.9);
     animation: fr-fade 220ms ease-out both;
 }
 :root[data-performance] .home-screen {
@@ -856,7 +856,7 @@ canvas.niivue-canvas:focus-visible {
 }
 /* A new layer: a soft crema light spreading from the crosshair. */
 .fx-bloom {
-    background: radial-gradient(circle, hsl(var(--crema) / 0.38) 0%, hsl(var(--crema) / 0.14) 38%, transparent 70%);
+    background: radial-gradient(circle, hsl(var(--crema) / 0.55) 0%, hsl(var(--crema) / 0.22) 38%, transparent 70%);
     animation: fx-bloom var(--fx-ms, 700ms) cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 @keyframes fx-bloom {
@@ -888,17 +888,24 @@ canvas.niivue-canvas:focus-visible {
 }
 /* A freshly loaded scan develops from flat grey to full contrast. */
 .fx-develop {
-    animation: fx-develop 420ms ease-out both;
+    animation: fx-develop 750ms ease-out both; /* 420 ms read as a flash (feel test) */
 }
 @keyframes fx-develop {
     from { filter: contrast(0.15) brightness(1.15); }
     to { filter: none; }
 }
 
+/* The Volumes / Analysis / Reference headings fade in when the default order
+   brings them back (the sections glide: hooks/useFlipReorder.js). */
+.sidebar-group { animation: sidebar-group-in 260ms ease-out both; }
+@keyframes sidebar-group-in { from { opacity: 0; } }
+:root[data-performance] .sidebar-group { animation: none; }
+@media (prefers-reduced-motion: reduce) { .sidebar-group { animation: none; } }
+
 /* A brief glow (lib/viewer/effects.js): a section whose module just installed,
    a layer card just added or put back by Undo. One crema breath, then gone. */
 .glow-once {
-    animation: glow-once 1.4s ease-out both;
+    animation: glow-once 0.9s ease-out both;
 }
 @keyframes glow-once {
     0% { box-shadow: 0 0 0 0 hsl(var(--crema) / 0); }
@@ -1124,31 +1131,6 @@ canvas.niivue-canvas:focus-visible {
     .ro-tag { transition: none; }
 }
 
-/* Task toolbar: the set that arrives slides in vertically. */
-@keyframes tool-in-top { from { opacity: 0; transform: translateY(-100%); } }
-@keyframes tool-in-bottom { from { opacity: 0; transform: translateY(100%); } }
-/* The stage clips only while the set slides (a discrete overflow keyframe), so
-   the toolbar's popovers are never cut off the rest of the time. */
-@keyframes tool-clip { from, to { overflow: hidden; } }
-.tool-stage { position: relative; }
-/* Tools a task set shows only when the toolbar has room for them on its row
-   (TaskTools.jsx, .task-room): never in the vertical strip, whose width comes
-   from its content (so it is no size container). */
-[data-testid="topbar"]:not([data-vertical]) .tool-stage { container-type: inline-size; container-name: task; }
-.task-room { display: none; }
-@container task (min-width: 980px) {
-    .task-room { display: inline-flex; }
-}
-.tool-stage[data-from] { animation: tool-clip 220ms; }
-.tool-stage[data-from="top"] > .tool-set { animation: tool-in-top 220ms cubic-bezier(0.2, 0, 0, 1) both; }
-.tool-stage[data-from="bottom"] > .tool-set { animation: tool-in-bottom 220ms cubic-bezier(0.2, 0, 0, 1) both; }
-:root[data-performance] .tool-stage,
-:root[data-performance] .tool-stage > .tool-set { animation: none !important; }
-@media (prefers-reduced-motion: reduce) {
-    .tool-stage,
-    .tool-stage > .tool-set { animation: none !important; }
-}
-
 /* Movable panels: the grip, the dock targets shown while dragging, a docked or
    floating card. */
 .panel-grip {
@@ -1219,8 +1201,6 @@ canvas.niivue-canvas:focus-visible {
     width: 196px;
     align-items: stretch;
 }
-.toolbar[data-vertical] .tool-stage,
-.toolbar[data-vertical] .tool-set,
 .toolbar[data-vertical] .tb-seg {
     flex-direction: column;
     flex-wrap: nowrap;
@@ -1240,8 +1220,6 @@ canvas.niivue-canvas:focus-visible {
     align-content: center;
     column-gap: 2px;
 }
-.toolbar[data-vertical][data-crowded] .tool-stage,
-.toolbar[data-vertical][data-crowded] .tool-set,
 .toolbar[data-vertical][data-crowded] .tb-seg { display: contents; }
 .toolbar[data-vertical][data-crowded] .tb-sep { width: 32px; }
 .toolbar[data-vertical] .tb-long { display: none; }

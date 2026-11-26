@@ -115,7 +115,7 @@ export function RetinotopySection({
           }
           const m = overlayMeta[l.id] || {};
           return (
-            <LayerControlAdvanced
+            <LayerControlAdvanced kind="retinotopy"
               key={l.id}
               layer={l}
               visible={retState[l.id].visible}

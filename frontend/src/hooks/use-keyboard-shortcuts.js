@@ -31,8 +31,10 @@ export function useKeyboardShortcuts(handlers, { enabled = true, captureKeys = [
     if (!enabled) return;
     // A focused ARIA separator (e.g. the sidebar's drag handle) owns its own
     // arrow-key handling per the APG separator pattern — let its onKeyDown
-    // run instead of stealing ArrowLeft/ArrowRight for frame-stepping.
-    const ownsArrowKeys = (t) => !!t?.closest?.('[role="separator"]');
+    // run instead of stealing ArrowLeft/ArrowRight for frame-stepping. So does
+    // a slider's knob or its readout's steppers: their arrows step the value,
+    // and must not move the slice as well (feel test).
+    const ownsArrowKeys = (t) => !!t?.closest?.('[role="separator"], [role="slider"], [role="spinbutton"], .num-edit');
 
     const onKey = (e) => {
       if (isTypingTarget(e.target) || ownsArrowKeys(e.target)) return;
