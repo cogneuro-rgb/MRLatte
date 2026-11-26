@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { GripVertical, Undo2 } from "lucide-react";
 import { usePreference } from "@/lib/preferences";
 import {
-  DOCK_RANGE, HOME, SIDES, canDock, clampFloat, dockSizeOf, dockZones, dockedOn, dropIndex, hitDock, lanesOf, layoutReducer,
+  DOCK_RANGE, DOCK_SIZE, HOME, SIDES, canDock, isVertical, clampFloat, dockSizeOf, dockZones, dockedOn, dropIndex, hitDock, lanesOf, layoutReducer,
   placementOf, snapMove, snapResize, splitWeights,
 } from "@/lib/panelLayout";
 
@@ -48,7 +48,10 @@ export function useDockSlot(kind, on) {
 }
 
 const ALLOW_PREF = { inspector: "movableInspector", toolbar: "movableToolbar", readout: "movableReadout" };
-const SIDE_LABEL = { left: "left of the viewer", right: "right of the viewer", top: "above the viewer", bottom: "below the viewer" };
+const SIDE_LABEL = {
+  left: "left of the viewer", right: "right of the viewer", top: "above the viewer", bottom: "below the viewer",
+  innerLeft: "left of the viewer, between the top and bottom", innerRight: "right of the viewer, between the top and bottom",
+};
 // Panels that keep their own size in a dock area instead of sharing its length.
 const NATURAL = new Set(["readout"]);
 
@@ -62,7 +65,7 @@ const slotRects = (side, except) => [...document.querySelectorAll(`[data-dock-ar
   .map((el) => ({ lane: Number(el.dataset.dockLane) || 0, rect: el.getBoundingClientRect() }));
 // Which lane of an area is next to the viewer (lanes run left to right, or
 // top to bottom): a drop on the viewer's edge starts a lane there.
-const INNER_FIRST = { right: true, bottom: true, left: false, top: false };
+const INNER_FIRST = { right: true, bottom: true, left: false, top: false, innerLeft: false, innerRight: true };
 // Where the pointer sits on a floating card's header when it is dropped.
 const GRIP_DX = 16;
 const GRIP_DY = 14;
@@ -97,16 +100,19 @@ export function usePlacement(kind, prefKey) {
 }
 
 /** What a pointer at (x, y) would dock `kind` into: { type: "dock", dock,
- *  index, line } or null. `strip`: how deep the viewer's edge targets are. */
+ *  lane, index, newLane, line, ghost } or null. `strip`: how deep the viewer's
+ *  edge targets are. `ghost` is the box the panel would take, shown while
+ *  dragging (owner, inbox 25 Nov). */
 export function dockTargetAt(kind, x, y, strip) {
   const areas = areaRects();
-  const dock = hitDock(x, y, viewerRect(), strip, areas);
+  const vr = viewerRect();
+  const dock = hitDock(x, y, vr, strip, areas);
   if (!dock || !canDock(kind, dock)) return null;
   if (kind === "toolbar") return { type: "dock", dock };
   const area = areas[dock];
   const slots = slotRects(dock, kind);
-  if (!area || !slots.length) return { type: "dock", dock, lane: 0, index: 0, line: null };
-  const vertical = dock === "left" || dock === "right";
+  const vertical = isVertical(dock);
+  if (!area || !slots.length) return { type: "dock", dock, lane: 0, index: 0, line: null, ghost: newAreaGhost(dock, vr, areas) };
   // The lanes on screen (without the panel being moved), and how far each
   // reaches across the area.
   const ids = [...new Set(slots.map((s) => s.lane))].sort((a, b) => a - b);
@@ -116,26 +122,33 @@ export function dockTargetAt(kind, x, y, strip) {
     : [Math.min(...rs.map((r) => r.top)), Math.max(...rs.map((r) => r.bottom))]);
   const lineAcross = (at) => (vertical ? { left: at - 1, top: area.top, width: 3, height: area.height }
     : { left: area.left, top: at - 1, width: area.width, height: 3 });
+  // A new lane: a band of a lane's thickness on the chosen side of the line.
+  const laneGhost = (at, after) => {
+    const g = Math.min(vertical ? area.width : area.height, 160);
+    return vertical ? { left: after ? at : at - g, top: area.top, width: g, height: area.height }
+      : { left: area.left, top: after ? at : at - g, width: area.width, height: g };
+  };
   const p = vertical ? x : y;
   const overArea = x >= area.left && x <= area.right && y >= area.top && y <= area.bottom;
   // On the viewer's edge beside the area: a new lane next to the viewer.
   if (!overArea) {
     const inner = INNER_FIRST[dock];
-    return { type: "dock", dock, lane: inner ? 0 : lanes.length, newLane: true,
-      line: lineAcross(inner ? across[0][0] : across[lanes.length - 1][1]) };
+    const at = inner ? across[0][0] : across[lanes.length - 1][1];
+    return { type: "dock", dock, lane: inner ? 0 : lanes.length, newLane: true, line: lineAcross(at), ghost: laneGhost(at, !inner) };
   }
   let li = 0;
   let best = Infinity;
-  across.forEach(([a, b], i) => {
+  across.forEach(([a, b], k) => {
     const d = p < a ? a - p : p > b ? p - b : 0;
-    if (d < best) { best = d; li = i; }
+    if (d < best) { best = d; li = k; }
   });
   const [a, b] = across[li];
   const f = b > a ? (p - a) / (b - a) : 0.5;
   // The outer thirds of a lane: a lane of its own beside it.
   if (f < 0.3 || f > 0.7) {
     const after = f > 0.7;
-    return { type: "dock", dock, lane: li + (after ? 1 : 0), newLane: true, line: lineAcross(after ? b : a) };
+    const at = after ? b : a;
+    return { type: "dock", dock, lane: li + (after ? 1 : 0), newLane: true, line: lineAcross(at), ghost: laneGhost(at, after) };
   }
   // The middle: into that lane's stack, at the line.
   const rs = lanes[li];
@@ -143,7 +156,22 @@ export function dockTargetAt(kind, x, y, strip) {
   const at = index < rs.length ? (vertical ? rs[index].top : rs[index].left)
     : (vertical ? rs[rs.length - 1].bottom : rs[rs.length - 1].right);
   const line = vertical ? { left: a, top: at - 1, width: b - a, height: 3 } : { left: at - 1, top: a, width: 3, height: b - a };
-  return { type: "dock", dock, lane: li, index, line };
+  const ghost = vertical ? { left: a, top: at - 28, width: b - a, height: 56 } : { left: at - 28, top: a, width: 56, height: b - a };
+  return { type: "dock", dock, lane: li, index, line, ghost };
+}
+
+// Where a dock area that isn't on screen yet would appear: its default
+// thickness against the viewer, full height for the outer left/right (from the
+// top dock's top to the bottom dock's bottom), the viewer's height inside.
+function newAreaGhost(dock, vr, areas) {
+  if (!vr) return null;
+  const t = Math.min(DOCK_SIZE[dock], (isVertical(dock) ? vr.width : vr.height) * 0.6);
+  const top = dock === "left" || dock === "right" ? (areas.top?.top ?? vr.top) : vr.top;
+  const bottom = dock === "left" || dock === "right" ? (areas.bottom?.bottom ?? vr.bottom) : vr.bottom;
+  if (dock === "left" || dock === "innerLeft") return { left: vr.left, top, width: t, height: bottom - top };
+  if (dock === "right" || dock === "innerRight") return { left: vr.right - t, top, width: t, height: bottom - top };
+  if (dock === "top") return { left: vr.left, top: vr.top, width: vr.width, height: t };
+  return { left: vr.left, top: vr.bottom - t, width: vr.width, height: t };
 }
 
 /**
@@ -269,6 +297,14 @@ export function Movable({ kind, title, size, children }) {
         {into && createPortal(
           <div data-movable={kind} data-docked={side} className="flex min-h-0 min-w-0 flex-1 flex-col">
             {children({ grip, floating: false, docked: side,
+              // Put back where it came from: shown on hover by the panel
+              // (owner, inbox 25 Nov; sections have one in DockedFrame).
+              home: allowed ? (
+                <button type="button" className="icon-btn h-7 w-7 flex-shrink-0" onClick={() => dispatch({ type: "home" })}
+                  aria-label={`Put ${title} back`} title="Put back where it was" data-testid={`dock-back-${kind}`}>
+                  <Undo2 size={14} />
+                </button>
+              ) : null,
               // The whole docked panel can be dragged too, not only its grip
               // (feel test: a readout docked at the top couldn't be moved again).
               // (Its own grip handles its own presses.)
@@ -339,7 +375,7 @@ export function DockArea({ side }) {
   const stack = movable && ctx ? dockedOn(layouts, preset, side).filter((d) => ctx.present[d.kind]) : [];
   if (!stack.length) return null;
 
-  const vertical = side === "left" || side === "right";
+  const vertical = isVertical(side);
   const lanes = lanesOf(stack);
   // Only panels that keep their own size (the readout): the area fits them
   // rather than keeping its set thickness (feel test: "shrink to it").
@@ -373,7 +409,7 @@ export function DockArea({ side }) {
     e.preventDefault();
     const start = vertical ? e.clientX : e.clientY;
     const from = size;
-    const sign = side === "left" || side === "top" ? 1 : -1;
+    const sign = side === "left" || side === "top" || side === "innerLeft" ? 1 : -1;
     const [lo, hi] = DOCK_RANGE[side];
     let last = from;
     // `size` is per lane: the edge moves all of them, so each gets a share.
@@ -412,12 +448,14 @@ export function DockArea({ side }) {
     });
   };
 
-  const edge = { left: "border-r", right: "border-l", top: "border-b", bottom: "border-t" }[side];
+  const edge = { left: "border-r", right: "border-l", top: "border-b", bottom: "border-t", innerLeft: "border-r", innerRight: "border-l" }[side];
   const handle = {
     left: "right-0 top-0 h-full w-1.5 translate-x-1/2 cursor-col-resize",
     right: "left-0 top-0 h-full w-1.5 -translate-x-1/2 cursor-col-resize",
     top: "bottom-0 left-0 w-full h-1.5 translate-y-1/2 cursor-row-resize",
     bottom: "top-0 left-0 w-full h-1.5 -translate-y-1/2 cursor-row-resize",
+    innerLeft: "right-0 top-0 h-full w-1.5 translate-x-1/2 cursor-col-resize",
+    innerRight: "left-0 top-0 h-full w-1.5 -translate-x-1/2 cursor-col-resize",
   }[side];
   return (
     <div data-dock-area={side} data-testid={`dock-${side}`}
@@ -480,6 +518,7 @@ function DragOverlay({ drag, title, kind, strip }) {
           data-testid={`dock-target-${dock}`} aria-label={`Dock ${SIDE_LABEL[dock]}`}
           style={{ left: z.left, top: z.top, width: z.right - z.left, height: z.bottom - z.top }} />
       ))}
+      {t?.ghost && <div className="dock-ghost" data-testid="dock-ghost" style={t.ghost} />}
       {t?.line && (
         <div className="pointer-events-none fixed z-[91] rounded-full bg-foreground/80" data-testid="dock-line"
           style={t.line} />

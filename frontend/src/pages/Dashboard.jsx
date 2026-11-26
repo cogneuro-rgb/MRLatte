@@ -3,7 +3,7 @@ import {
   LayoutGrid, Box, Camera, Crosshair as CrosshairIcon, Activity, Scissors, PencilRuler, Plus,
   Trash2, Columns3, Ruler, Save, FolderOpen, GitCompareArrows, GitBranch, X, Network,
   PanelLeftClose, PanelLeftOpen, PanelTopClose, PanelTopOpen, Minimize2, Contrast, Move,
-  Keyboard, ZoomIn, ChevronsDownUp, ChevronsUpDown, ChevronDown, Package, Pin, Pencil,
+  Keyboard, ZoomIn, PanelsTopLeft, ChevronsDownUp, ChevronsUpDown, ChevronDown, Package, Pin, Pencil,
   GalleryHorizontal, Minus, AlertTriangle, MoreHorizontal, SlidersHorizontal, Sun, Moon,
   Search, Maximize2, Settings, ChevronsLeft, ChevronsRight,
 } from "lucide-react";
@@ -550,6 +550,14 @@ export default function Dashboard() {
     slotFor: (id) => inspectorSlots[id] || null,
     foldAll: inspectorFold,
   }), [inspectorOn, inspected, inspectorSlots, inspectorFold, openInInspector]);
+  // Moved panels in this preset's layout: the sidebar's top row then offers to
+  // put every one back (owner, inbox 25 Nov).
+  const [movablePanelsOn] = usePreference("movablePanels");
+  const [panelLayoutsNow] = usePreference("panelLayouts");
+  const [activePresetNow] = usePreference("activePreset");
+  const panelsMoved = movablePanelsOn
+    && Object.keys(panelLayoutsNow?.[activePresetNow || "default"] || {}).some((k) => k !== "_docks");
+  const undockAll = () => writePref("panelLayouts", layoutReducer(getPref("panelLayouts"), { type: "reset", preset: getPref("activePreset") || "default" }));
   // Preferences > Viewer > Readout, and the sidebar's header buttons.
   const [readoutMode] = usePreference("readout");
   const [headerButtons] = usePreference("headerButtons");
@@ -1659,7 +1667,7 @@ export default function Dashboard() {
     setDicomProgress, setDicomDownload, setLoadedSeriesId, setBaseFullPath,
   });
   const {
-    handleTractUpload, handleTractColorMode, handleTractSolidColor, handleTractOpacity,
+    handleTractUpload, cancelTractLoad, handleTractColorMode, handleTractSolidColor, handleTractOpacity,
     handleTractRemove, buildTractReportModelFor, handleSaveTract,
     handleTractRenderChange, handleTractVisible, handleTractClip,
   } = useTracts({
@@ -1747,6 +1755,10 @@ export default function Dashboard() {
     viewerReady, handleBaseUpload, markBaseLoadedExternally, addUserFile, removeUserLayer: removeUserLayerNow,
     setAsymmetric, setSliceType, setFocusMode,
   });
+  // The home screen is up: a plain start, not dismissed, viewer ready.
+  const homeShowing = launchedPlain && !homeDismissed && viewerReady;
+  // Ctrl+K pressed there doesn't open the palette later, once the page goes.
+  useEffect(() => { if (homeShowing && showPalette) setShowPalette(false); }, [homeShowing, showPalette]);
 
   // The viewer's starting base, decided once: a quick-opened file, else the
   // template, or nothing (NO_BASE) when the template module was removed. It
@@ -2972,6 +2984,24 @@ export default function Dashboard() {
     : ["lesion", "roi", "activation", "layer"].includes(kind) ? userLayers.some((l) => l.id === id) : true));
   const inspectorDnd = useDragReorder(inspectedLive.map((x) => x.id),
     (ids) => setInspected((l) => ids.map((id) => l.find((x) => x.id === id)).filter(Boolean)));
+  // The cards are portals, so a real drag's events bubble through the React
+  // tree of their sidebar row and never reach React handlers on the slot
+  // (owner, inbox 25 Nov: "unable to reorder"). The slots listen natively.
+  const inspectorDndRef = useRef(inspectorDnd);
+  inspectorDndRef.current = inspectorDnd;
+  useEffect(() => {
+    const NAMES = { dragstart: "onDragStart", dragenter: "onDragEnter", dragover: "onDragOver", drop: "onDrop", dragend: "onDragEnd", keydown: "onKeyDown" };
+    const offs = Object.entries(inspectorSlots).filter(([, el]) => el).map(([id, el]) => {
+      el.draggable = true;
+      const fns = Object.entries(NAMES).map(([type, prop]) => {
+        const fn = (e) => inspectorDndRef.current.itemProps(id)[prop](e);
+        el.addEventListener(type, fn);
+        return [type, fn];
+      });
+      return () => fns.forEach(([type, fn]) => el.removeEventListener(type, fn));
+    });
+    return () => offs.forEach((off) => off());
+  }, [inspectorSlots]);
 
   // Command palette (Ctrl+K): the menu's own commands, every sidebar section
   // (a hidden one is shown again first) and the presets.
@@ -3000,7 +3030,7 @@ export default function Dashboard() {
       { id: "close-sections", title: "Close all sections", group: "Command", run: () => setAllSectionsOpen(false) },
       { id: "open-sections", title: "Open all sections", group: "Command", run: () => setAllSectionsOpen(true) },
       { id: "panels-home", title: "Put every panel back", group: "Command",
-        run: () => writePref("panelLayouts", layoutReducer(getPref("panelLayouts"), { type: "reset", preset: getPref("activePreset") || "default" })) },
+        run: undockAll },
       { id: "toggle-radiological", title: "Switch radiological / neurological (R L, L R)", group: "Command", run: () => setRadiological((v) => !v) },
       { id: "flip-nose", title: "Flip the sagittal view (nose left or right)", group: "Command", run: () => setSagittalNoseLeft((v) => !v) },
       menu("toggle-toolbar", "Show or hide the toolbar"),
@@ -3033,13 +3063,13 @@ export default function Dashboard() {
     <DockProvider>
     <div className="flex h-screen w-full flex-col overflow-hidden bg-background text-foreground" data-testid="dashboard-root">
       {window.mrlatte?.isDesktop && !focusMode && (
-        <AppTitleBar baseName={baseLabel} onSearch={() => setShowPalette(true)} />
+        <AppTitleBar baseName={baseLabel} onSearch={homeShowing ? undefined : () => setShowPalette(true)} />
       )}
       <div className="relative flex min-h-0 w-full flex-1 overflow-hidden">
       <SplashScreen ready={viewerReady || baseLoadFailed} steps={splashSteps} />
       {/* A page of its own over the whole window below the title bar, the
           sidebar and toolbar frosted out of reach (owner, feel test 25 Nov). */}
-      {launchedPlain && !homeDismissed && viewerReady && (
+      {homeShowing && (
         <HomeScreen onOpenFiles={openDroppedFiles} onDismiss={dismissHome}
           onOpenRecent={(file, fullPath) => handleBaseUpload(file, { fullPath })} />
       )}
@@ -3157,6 +3187,12 @@ export default function Dashboard() {
               {/* Always here, set apart, in the same top corner as the rail's
                   Expand button (owner, feel test 25 Nov: collapse was at the
                   top and expand at the bottom). */}
+              {panelsMoved && (
+                <button type="button" onClick={undockAll} className="icon-btn h-7 w-7 flex-shrink-0"
+                  title="Put every panel back" aria-label="Put every panel back" data-testid="sidebar-undock-all">
+                  <PanelsTopLeft size={16} />
+                </button>
+              )}
               <span className="mx-1 h-4 w-px flex-shrink-0 bg-border" />
               <button type="button" onClick={collapseSidebar} className="icon-btn h-7 w-7 flex-shrink-0 text-foreground"
                 title="Collapse sidebar" aria-label="Collapse sidebar" data-testid="sidebar-collapse-toggle">
@@ -3353,6 +3389,7 @@ export default function Dashboard() {
             tractLoadError={tractLoadError}
             setTractLoadError={setTractLoadError}
             handleTractUpload={handleTractUpload}
+            cancelTractLoad={cancelTractLoad}
             handleTractRemove={handleTractRemove}
             handleTractColorMode={handleTractColorMode}
             handleTractSolidColor={handleTractSolidColor}
@@ -3649,13 +3686,17 @@ export default function Dashboard() {
           niivue's own canvas listener, which would swallow the event. */}
       {/* Movable panels (components/Movable.jsx): a dock area on each side of
           the viewer (left and right full height, top and bottom between
-          them), and the toolbar's own lanes next to the viewer. Each takes no
+          them, and left and right again between top and bottom), and the
+          toolbar's own lanes next to the viewer. Each takes no
           room while nothing is docked in it. */}
       <div className="flex min-h-0 min-w-0 flex-1">
       <DockArea side="left" />
       <DockLane side="left" />
       <div className="flex min-h-0 min-w-[240px] flex-1 flex-col">
       <DockArea side="top" />
+      {/* Left / right docks can also sit between the top and bottom ones. */}
+      <div className="flex min-h-0 min-w-0 flex-1">
+      <DockArea side="innerLeft" />
       <main
         className={`flex-1 flex flex-col min-h-[160px] min-w-[240px] ${whiteBackground ? "bg-white" : "bg-black"} relative`}
         data-testid="viewer-main"
@@ -3695,7 +3736,7 @@ export default function Dashboard() {
           </button>
         ) : (
         <Movable kind="toolbar" title="Toolbar" size={{ w: 380 }}>
-        {({ grip, floating, docked }) => {
+        {({ grip, floating, docked, home }) => {
         // Beside the viewer it is a vertical strip of icons (owner, 10 Nov),
         // which an expand button widens to show the names.
         const vertical = docked === "left" || docked === "right";
@@ -3704,12 +3745,13 @@ export default function Dashboard() {
           ref={toolbarCrowdingRef}
           data-vertical={vertical ? "" : undefined} data-expanded={vertical && toolbarExpanded ? "" : undefined}
           data-side={docked || undefined}
-          className={`toolbar flex min-h-12 flex-wrap items-center gap-[3px] bg-panel p-2 ${
+          className={`toolbar group/tb flex min-h-12 flex-wrap items-center gap-[3px] bg-panel p-2 ${
             floating ? ""
             : vertical ? `h-full ${docked === "left" ? "border-r" : "border-l"} border-border`
             : docked === "bottom" ? "border-t border-border"
             : "border-b border-border"}`}>
           {grip}
+          {home && <span className="flex opacity-0 transition-opacity focus-within:opacity-100 group-hover/tb:opacity-100">{home}</span>}
           {vertical && (
             <button type="button" className="tb-i tb-expand" onClick={() => setToolbarExpanded(!toolbarExpanded)}
               aria-pressed={toolbarExpanded} title={toolbarExpanded ? "Icons only" : "Show names"}
@@ -4131,7 +4173,7 @@ export default function Dashboard() {
           )}
           {!focusMode && readoutMode === "chip" && (
             <Movable kind="readout" title="Readout">
-              {({ grip, floating, docked, dragProps }) => {
+              {({ grip, floating, docked, dragProps, home }) => {
                 const stacked = docked === "left" || docked === "right";
                 const info = <CrosshairInfo bare={floating || !!docked} stacked={stacked} mm={crosshairMM} vox={crosshairVox} values={crosshairValues} labels={crosshairLabels} />;
                 if (floating) return info;
@@ -4142,7 +4184,11 @@ export default function Dashboard() {
                     <div className={`group/ro relative overflow-hidden ${dragProps ? "cursor-grab" : ""}`} data-testid="readout-docked"
                       title={dragProps ? "Drag to move the readout; double-click to put it back" : undefined} {...dragProps}>
                       {info}
-                      {grip && <div className="absolute right-1 top-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover/ro:opacity-100">{grip}</div>}
+                      {grip && (
+                        <div className="absolute right-1 top-1 flex opacity-0 transition-opacity focus-within:opacity-100 group-hover/ro:opacity-100">
+                          {home}{grip}
+                        </div>
+                      )}
                     </div>
                   );
                 }
@@ -4249,6 +4295,8 @@ export default function Dashboard() {
           </div>
         )}
       </main>
+      <DockArea side="innerRight" />
+      </div>
       <DockLane side="bottom" />
       <DockArea side="bottom" />
       </div>
@@ -4259,10 +4307,10 @@ export default function Dashboard() {
       {/* The inspector: the open layers' settings (lib/inspector.js). */}
       {inspectorOn && inspectedLive.length > 0 && (
         <Movable kind="inspector" title="Layer settings" size={{ w: 320, h: 520 }}>
-          {({ grip, floating, docked }) => (
+          {({ grip, floating, docked, home }) => (
             <aside aria-label="Layer settings"
-              className={floating || docked ? "flex h-full min-h-0 w-full flex-col"
-                : "flex w-[320px] flex-shrink-0 flex-col border-l border-border bg-panel"}
+              className={`group/insp ${floating || docked ? "flex h-full min-h-0 w-full flex-col"
+                : "flex w-[320px] flex-shrink-0 flex-col border-l border-border bg-panel"}`}
               data-testid="inspector">
               {!floating && (
                 <div className="flex h-11 flex-shrink-0 items-center gap-1 border-b border-border pl-3.5 pr-2">
@@ -4275,6 +4323,7 @@ export default function Dashboard() {
                     data-testid="inspector-fold-all">
                     {inspectorFold.open ? <ChevronsDownUp size={15} /> : <ChevronsUpDown size={15} />}
                   </button>
+                  {home && <span className="flex opacity-0 transition-opacity focus-within:opacity-100 group-hover/insp:opacity-100">{home}</span>}
                   {grip}
                   <button type="button" className="icon-btn h-7 w-7 flex-shrink-0" onClick={() => setInspected([])}
                     aria-label="Close every card" title="Close every card" data-testid="inspector-close"><X size={15} /></button>
@@ -4282,7 +4331,7 @@ export default function Dashboard() {
               )}
               <div className="inspector-body min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5 thin-scroll">
                 {inspectedLive.map(({ id }) => (
-                  <div key={id} ref={inspectorSlotRef(id)} {...inspectorDnd.itemProps(id)}
+                  <div key={id} ref={inspectorSlotRef(id)}
                     className={`inspector-slot ${inspectorDnd.draggingId === id ? "opacity-50" : ""} ${
                       inspectorDnd.overId === id && inspectorDnd.draggingId !== id ? "rounded-lg shadow-[0_-2px_0_0_hsl(var(--crema))]" : ""}`}
                     data-testid={`inspector-slot-${id}`} />
@@ -4305,7 +4354,8 @@ export default function Dashboard() {
       <PreferencesDialog open={showPreferences} onOpenChange={setShowPreferences}
         now={{ radiological, setRadiological, whiteBackground, setWhiteBackground }} />
       <FirstRun />
-      <CommandPalette open={showPalette} onClose={() => setShowPalette(false)} commands={paletteCommands} />
+      {/* Not over the home page (owner, inbox 25 Nov). */}
+      <CommandPalette open={showPalette && !homeShowing} onClose={() => setShowPalette(false)} commands={paletteCommands} />
 
       {/* Keyboard shortcuts help overlay */}
       <ScreenshotOptionsDialog open={showShotOptions} onClose={() => setShowShotOptions(false)} onTake={takeScreenshotWith} />

@@ -7,7 +7,7 @@ import { EditableNumber } from "@/components/ui/editable-number";
 import { SectionOrderList } from "@/components/SectionOrderList";
 import { PresetCards } from "@/components/PresetCards";
 import { useTheme } from "@/hooks/use-theme";
-import { usePreference, HEADER_BUTTON_IDS } from "@/lib/preferences";
+import { resetPrefs, usePreference, HEADER_BUTTON_IDS } from "@/lib/preferences";
 import { layoutReducer } from "@/lib/panelLayout";
 
 const LOOKS = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
@@ -66,6 +66,7 @@ const PAGES = [
 // (they used to be toolbar buttons; owner, 5 Nov).
 export const PreferencesDialog = ({ open, onOpenChange, now }) => {
   const [page, setPage] = useState("general");
+  const [confirmReset, setConfirmReset] = useState(false);
   const { appearance, setAppearance } = useTheme();
   const [hideUnavailable, setHideUnavailable] = usePreference("hideUnavailableSections");
   const [headerButtons, setHeaderButtons] = usePreference("headerButtons");
@@ -341,7 +342,23 @@ export const PreferencesDialog = ({ open, onOpenChange, now }) => {
                 <Icon size={14} className="flex-shrink-0" />{title}
               </button>
             ))}
-            <div className="mt-auto px-2 text-[11.5px] leading-snug text-subtle">Kept on this computer. Changes apply at once.</div>
+            <div className="mt-auto space-y-2 px-2">
+              {confirmReset ? (
+                <div className="space-y-1.5 text-[11.5px] leading-snug text-muted-foreground" data-testid="pref-reset-confirm">
+                  <div>Every setting back to how it came? Your own presets stay.</div>
+                  <div className="flex gap-1.5">
+                    <button type="button" className="btn-mini !text-destructive" onClick={() => { resetPrefs(); setConfirmReset(false); }}
+                      data-testid="pref-reset-yes">Reset</button>
+                    <button type="button" className="btn-mini" onClick={() => setConfirmReset(false)}>Cancel</button>
+                  </div>
+                </div>
+              ) : (
+                <button type="button" className="btn-mini" onClick={() => setConfirmReset(true)} data-testid="pref-reset">
+                  Reset preferences…
+                </button>
+              )}
+              <div className="text-[11.5px] leading-snug text-subtle">Kept on this computer. Changes apply at once.</div>
+            </div>
           </nav>
           <div className="min-w-0 flex-1 overflow-y-auto px-5 py-4 thin-scroll" data-testid={`pref-body-${page}`}>
             <h2 className="mb-1 text-[15px] font-semibold text-foreground">{PAGES.find((p) => p.id === page).title}</h2>

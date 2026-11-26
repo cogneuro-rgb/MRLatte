@@ -33,7 +33,9 @@ import { windowFromDrag } from "@/lib/windowDrag";
 // before fading out (see tileHighlightVisible below).
 const TILE_HIGHLIGHT_IDLE_MS = 2000;
 
-const CANVAS_BACK = { black: [0.02, 0.02, 0.02, 1], white: [1, 1, 1, 1] };
+// True black, matching a scan's own black background (owner, inbox 25 Nov:
+// a near-black canvas looked jarring around the image).
+const CANVAS_BACK = { black: [0, 0, 0, 1], white: [1, 1, 1, 1] };
 
 const NiivueViewer = forwardRef(function NiivueViewer(
   { baseVolume, sliceType = "multiplanar", activeOrientation = 0, onReady, onLocationChange, onError, onDoubleClickSlice, onClipRotateDelta, onWindowDrag, onFrameChange, clipEnabled = false, tractRender = DEFAULT_TRACT_RENDER, drawToolLabel = "", whiteBackground = false },

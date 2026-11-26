@@ -44,8 +44,8 @@ export const AppTitleBar = ({ baseName, onSearch }) => {
         <span className="min-w-0 truncate text-muted-foreground" title={baseName}>{baseName}</span>
       </div>
       <div className="flex min-w-0 flex-1 justify-center">
-        <button type="button" onClick={onSearch}
-          className="flex h-7 w-full max-w-[420px] items-center gap-2 rounded-md border border-border bg-background px-2.5 text-left text-muted-foreground transition-colors hover:border-muted-foreground hover:text-foreground"
+        <button type="button" onClick={onSearch} disabled={!onSearch}
+          className="flex h-7 w-full max-w-[420px] items-center gap-2 rounded-md border border-border bg-background px-2.5 text-left text-muted-foreground transition-colors hover:border-muted-foreground hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
           title={`Search commands, sections and presets (${mac ? "⌘K" : "Ctrl+K"})`} data-testid="titlebar-search">
           <Search size={13} className="flex-shrink-0" />
           <span className="min-w-0 flex-1 truncate">Search commands, sections and presets</span>

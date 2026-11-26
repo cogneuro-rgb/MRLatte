@@ -62,7 +62,9 @@ function TractRenderingControls({ tractRender, onChange, tractLayers }) {
     <div className="space-y-2.5 border border-border bg-panel px-3 py-2.5 mb-2 rounded-lg" data-testid="tract-rendering-controls">
       <div className="cap text-subtle">Rendering</div>
 
-      <div className="flex items-center justify-between">
+      {/* Wraps below its label in a narrow sidebar instead of running off
+          the edge (owner, inbox 25 Nov). */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span className="text-[13px] text-muted-foreground">Geometry</span>
         <div className="flex border border-border rounded-lg">
           {GEOMETRY_MODES.map((m) => (
@@ -187,7 +189,7 @@ function TractColorControl({ tract, onModeChange, onSolidColorChange }) {
 
   return (
     <div className="space-y-1.5 mb-2">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span className="text-[13px] text-muted-foreground">Colour</span>
         <div className="flex items-center gap-1">
           <div className="flex border border-border rounded-lg">
@@ -263,6 +265,7 @@ export function TractographySection({
   tractLoadError,
   setTractLoadError,
   handleTractUpload,
+  cancelTractLoad,
   handleTractRemove,
   handleTractColorMode,
   handleTractSolidColor,
@@ -492,6 +495,9 @@ export function TractographySection({
               <div className="truncate text-[13px] text-foreground">{tractLoading.name}</div>
               <div className="font-mono text-[11px] text-muted-foreground animate-pulse mt-0.5">{tractLoading.phase}</div>
             </div>
+            {cancelTractLoad && (
+              <button type="button" onClick={cancelTractLoad} className="btn-mini flex-shrink-0" data-testid="tract-load-cancel">Cancel</button>
+            )}
           </div>
           <div className="mt-2 h-px w-full bg-border overflow-hidden">
             <div className="h-px bg-foreground/60 animate-pulse" style={{ width: "100%" }} />

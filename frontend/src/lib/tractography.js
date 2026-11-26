@@ -21,13 +21,14 @@ export async function tractSubsampleAvailable() {
  * Returns a File (same format, fewer streamlines) or throws with a readable
  * message.
  */
-export async function subsampleTract(file, maxStreamlines = 200000) {
+export async function subsampleTract(file, maxStreamlines = 200000, signal) {
   const fd = new FormData();
   fd.append("file", file, file.name);
   fd.append("max_streamlines", String(maxStreamlines));
   const r = await fetch(`${apiBase}/api/tracts/subsample`, {
     method: "POST",
     body: fd,
+    signal,
   });
   if (!r.ok) {
     let detail = `HTTP ${r.status}`;

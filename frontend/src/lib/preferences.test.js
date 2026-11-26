@@ -1,4 +1,4 @@
-import { DEFAULT_PREFS, readPrefs, writePref, getPref, subscribePrefs } from "./preferences";
+import { DEFAULT_PREFS, readPrefs, writePref, getPref, subscribePrefs, resetPrefs } from "./preferences";
 
 beforeEach(() => { localStorage.clear(); readPrefs(); });
 
@@ -58,4 +58,19 @@ test("writePref refuses a value its choices or range don't allow", () => {
   writePref("crosshairWidth", 2.5);
   expect(getPref("startLayout")).toBe("multiplanar");
   expect(getPref("crosshairWidth")).toBe(1);
+});
+
+test("reset puts everything back but your presets and the first-run flags", () => {
+  const mine = [{ id: "custom-a", name: "Mine", sections: ["section-base"], start: {} }];
+  writePref("customPresets", mine);
+  writePref("firstRunDone", true);
+  writePref("whatsNewVersion", "0.6.0");
+  writePref("transparency", 10);
+  writePref("readout", "beside");
+  resetPrefs();
+  expect(getPref("transparency")).toBe(DEFAULT_PREFS.transparency);
+  expect(getPref("readout")).toBe(DEFAULT_PREFS.readout);
+  expect(getPref("customPresets")).toEqual(mine);
+  expect(getPref("firstRunDone")).toBe(true);
+  expect(readPrefs().whatsNewVersion).toBe("0.6.0");
 });

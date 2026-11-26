@@ -151,9 +151,8 @@ export function getPref(key) {
   return cache[key];
 }
 
-export function writePref(key, value) {
-  if (!valid(key, value)) return;
-  cache = { ...readPrefs(), [key]: value };
+// Store `cache` and tell every listener.
+function save() {
   try {
     // Only what differs from the defaults: a default changed in a later
     // version then reaches everyone who never chose otherwise.
@@ -162,6 +161,23 @@ export function writePref(key, value) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(changed));
   } catch (_e) { /* storage unavailable: the choice holds for this session */ }
   listeners.forEach((fn) => fn());
+}
+
+export function writePref(key, value) {
+  if (!valid(key, value)) return;
+  cache = { ...readPrefs(), [key]: value };
+  save();
+}
+
+// What Reset preferences leaves alone (owner, inbox 25 Nov): your own presets,
+// and that the questionnaire and What's New were already seen.
+export const RESET_KEEPS = ["customPresets", "firstRunDone", "whatsNewVersion"];
+
+/** Every preference back to its default, except `keep`. */
+export function resetPrefs(keep = RESET_KEEPS) {
+  const now = readPrefs();
+  cache = { ...DEFAULT_PREFS, ...Object.fromEntries(keep.map((k) => [k, now[k]])) };
+  save();
 }
 
 export function subscribePrefs(fn) {

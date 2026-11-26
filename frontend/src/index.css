@@ -902,6 +902,18 @@ canvas.niivue-canvas:focus-visible {
 :root[data-performance] .sidebar-group { animation: none; }
 @media (prefers-reduced-motion: reduce) { .sidebar-group { animation: none; } }
 
+/* Where a dragged panel will land (components/Movable.jsx DragOverlay). */
+.dock-ghost {
+    position: fixed;
+    z-index: 90;
+    pointer-events: none;
+    border: 1.5px dashed hsl(var(--crema) / 0.8);
+    border-radius: 8px;
+    background: hsl(var(--crema) / 0.14);
+    transition: left 90ms ease-out, top 90ms ease-out, width 90ms ease-out, height 90ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) { .dock-ghost { transition: none; } }
+
 /* A brief glow (lib/viewer/effects.js): a section whose module just installed,
    a layer card just added or put back by Undo. One crema breath, then gone. */
 .glow-once {

@@ -26,15 +26,26 @@ import { SECTION_IDS } from "@/lib/sections";
 export const PANEL_KINDS = ["inspector", "toolbar", "readout"];
 export const isSectionKind = (k) => SECTION_IDS.includes(k);
 const isKind = (k) => PANEL_KINDS.includes(k) || isSectionKind(k);
-export const SIDES = ["left", "right", "top", "bottom"];
+// Left and right come twice (owner, inbox 25 Nov): the full-height areas
+// outside the top and bottom docks, and `innerLeft` / `innerRight` between
+// them, as tall as the viewer.
+export const SIDES = ["left", "right", "top", "bottom", "innerLeft", "innerRight"];
+const EDGES = ["left", "right", "top", "bottom"];
+/** Panels stack top to bottom (a column) on these sides, left to right on the others. */
+export const isVertical = (side) => side === "left" || side === "right" || side === "innerLeft" || side === "innerRight";
+// In a left or right edge strip, the outer part of it (as a fraction of the
+// strip) docks outside the top and bottom docks; the rest docks between them.
+export const OUTER_FRACTION = 0.3;
 export const HOME = { dock: "home" };
 // The toolbar's home is above the viewer, so "top" is home for it.
 const sidesFor = (kind) => (kind === "toolbar" ? ["left", "right", "bottom"] : SIDES);
 export const canDock = (kind, side) => sidesFor(kind).includes(side) || (kind === "toolbar" && side === "top");
 
 // Dock area thickness (px): the default, and the range a drag may set.
-export const DOCK_SIZE = { left: 300, right: 320, top: 160, bottom: 200 };
-export const DOCK_RANGE = { left: [160, 720], right: [160, 720], top: [64, 520], bottom: [64, 520] };
+export const DOCK_SIZE = { left: 300, right: 320, top: 160, bottom: 200, innerLeft: 300, innerRight: 320 };
+export const DOCK_RANGE = {
+  left: [160, 720], right: [160, 720], top: [64, 520], bottom: [64, 520], innerLeft: [160, 720], innerRight: [160, 720],
+};
 // A floating card is never smaller than this.
 export const MIN_CARD = { w: 160, h: 64 };
 const WEIGHT_RANGE = [0.05, 20];
@@ -222,7 +233,17 @@ export function hitDock(x, y, rect, strip, areas = {}) {
   for (const d of SIDES) if (inside(x, y, areas[d])) return d;
   if (!rect) return null;
   const zones = dockZones(rect, strip);
-  for (const d of SIDES) if (inside(x, y, zones[d])) return d;
+  for (const d of EDGES) {
+    if (!inside(x, y, zones[d])) continue;
+    // Left / right with a top or bottom dock on screen: between them, unless
+    // released in the outer part of the strip.
+    if ((d === "left" || d === "right") && (areas.top || areas.bottom)) {
+      const z = zones[d];
+      const f = (d === "left" ? x - z.left : z.right - x) / Math.max(1, z.right - z.left);
+      if (f > OUTER_FRACTION) return d === "left" ? "innerLeft" : "innerRight";
+    }
+    return d;
+  }
   return null;
 }
 
@@ -230,7 +251,7 @@ export function hitDock(x, y, rect, strip, areas = {}) {
  *  screen in that dock, in order, as rects. Columns (left, right) stack top to
  *  bottom, rows (top, bottom) left to right. Returns the index to insert at. */
 export function dropIndex(side, slots, x, y) {
-  const vertical = side === "left" || side === "right";
+  const vertical = isVertical(side);
   const p = vertical ? y : x;
   for (let i = 0; i < slots.length; i++) {
     const r = slots[i];

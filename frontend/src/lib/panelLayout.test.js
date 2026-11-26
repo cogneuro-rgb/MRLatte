@@ -95,6 +95,25 @@ describe("layoutReducer", () => {
 });
 
 describe("dock hit-testing", () => {
+  test("with a top or bottom dock, left/right go between them unless released at the outer edge", () => {
+    const areas = { top: { left: 300, top: 0, right: 1100, bottom: 60 } };
+    // The strip is 96 px from the viewer's left edge (300): the outer 30 % keeps it outside.
+    expect(hitDock(310, 400, rect, 96, areas)).toBe("left");
+    expect(hitDock(360, 400, rect, 96, areas)).toBe("innerLeft");
+    expect(hitDock(1090, 400, rect, 96, areas)).toBe("right");
+    expect(hitDock(1040, 400, rect, 96, areas)).toBe("innerRight");
+    // No top or bottom dock: outside, as before.
+    expect(hitDock(360, 400, rect, 96, {})).toBe("left");
+    // Over an inner area already on screen.
+    expect(hitDock(320, 400, rect, 96, { ...areas, innerLeft: { left: 300, top: 60, right: 600, bottom: 800 } })).toBe("innerLeft");
+  });
+  test("inner sides dock and keep their lanes like the outer ones", () => {
+    let l = layoutReducer({}, { type: "dock", preset: "a", kind: "inspector", dock: "innerRight" });
+    l = layoutReducer(l, { type: "dock", preset: "a", kind: "readout", dock: "innerRight", lane: 1, newLane: true });
+    expect(lanesOf(dockedOn(l, "a", "innerRight")).map((ln) => ln.map((d) => d.kind))).toEqual([["inspector"], ["readout"]]);
+    expect(dockSizeOf(l, "a", "innerRight")).toBe(DOCK_SIZE.innerRight);
+    expect(layoutReducer({}, { type: "dock", preset: "a", kind: "toolbar", dock: "innerLeft" })).toEqual({});
+  });
   test("edges hit left, right, top and bottom; the middle floats", () => {
     expect(hitDock(310, 400, rect)).toBe("left");
     expect(hitDock(1090, 400, rect)).toBe("right");
