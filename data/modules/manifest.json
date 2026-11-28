@@ -32,15 +32,15 @@
       "unlocks": [
         "template"
       ],
-      "bytes": 4365601,
+      "bytes": 4400482,
       "sha256": null,
       "installTo": "atlases",
       "envVar": "ATLAS_DIR",
       "files": [
         {
           "path": "mni152/mni152.nii.gz",
-          "bytes": 4336029,
-          "sha256": "dbbd4542823c1e2b12265c9b7e3cf959ee02ff7829bbf05cdcfbecc0013a00fa"
+          "bytes": 4370910,
+          "sha256": "e79773f4a441e4f398629e97b1808b9b247af210980228dba5ad66eae3ddbc56"
         },
         {
           "path": "mni152/mni152_brain_mask.nii.gz",

@@ -382,16 +382,25 @@ async function layoutChecks(page) {
   if (allOk) ok("layouts: icon strip with a section open, draw mode, small and large windows");
 
   // B: movable panels: the toolbar docked left (the icon strip), the drawing
-  // panel docked right, the readout floating.
-  const layout = { toolbar: { dock: "left" }, "section-drawing": { dock: "right", order: 0, weight: 1 }, readout: { dock: "float", x: 420, y: 140 } };
+  // panel in a tile right of the viewer, the readout in a floating card. The
+  // layout is a tree (frontend/src/lib/dockTree.js).
+  const layout = {
+    v: 2, toolbar: "left",
+    root: { type: "split", dir: "row", sizes: [0.7, 0.3], children: [
+      { type: "viewer" }, { type: "group", id: "g1", panels: ["section-drawing"], active: "section-drawing" }] },
+    floats: [{ id: "g2", x: 420, y: 140, w: 320, h: 200, group: { type: "group", id: "g2", panels: ["readout"], active: "readout" } }],
+  };
   // Stored per preset; no preset chosen is "default" (Movable.jsx usePlacement).
   await reloadWith({ movablePanels: true, panelLayouts: { default: layout, everything: layout } });
   const placed = await page.evaluate(`(() => {
     const bar = document.querySelector('[data-testid="topbar"]');
+    const viewer = document.querySelector('[data-body="viewer"]')?.getBoundingClientRect();
+    const drawing = document.querySelector('[data-dock-slot="section-drawing"]');
+    const d = drawing?.getBoundingClientRect();
     return {
       toolbarLeft: bar?.dataset.side === "left",
-      drawingRight: /Draw mask/.test(document.querySelector('[data-testid="dock-right"]')?.innerText || ""),
-      readoutFloating: !!document.querySelector('[data-movable="readout"][data-floating]'),
+      drawingRight: !!(d && viewer && d.left >= viewer.right - 1 && /Draw/.test(document.querySelector('[data-tab-kind="section-drawing"]')?.innerText || "")),
+      readoutFloating: !!document.querySelector('[data-floating] [data-movable="readout"]'),
     };
   })()`);
   if (!placed.toolbarLeft || !placed.drawingRight || !placed.readoutFloating) {

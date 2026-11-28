@@ -3,7 +3,7 @@ import {
   LayoutGrid, Box, Camera, Crosshair as CrosshairIcon, Activity, Scissors, PencilRuler, Plus,
   Trash2, Columns3, Ruler, Save, FolderOpen, GitCompareArrows, GitBranch, X, Network,
   PanelLeftClose, PanelLeftOpen, PanelTopClose, PanelTopOpen, Minimize2, Contrast, Move,
-  Keyboard, ZoomIn, PanelsTopLeft, ChevronsDownUp, ChevronsUpDown, ChevronDown, Package, Pin, Pencil,
+  Keyboard, ZoomIn, PanelsTopLeft, Lock, LockOpen, ChevronsDownUp, ChevronsUpDown, ChevronDown, Package, Pin, Pencil,
   GalleryHorizontal, Minus, AlertTriangle, MoreHorizontal, SlidersHorizontal, Sun, Moon,
   Search, Maximize2, Settings, ChevronsLeft, ChevronsRight,
 } from "lucide-react";
@@ -21,7 +21,7 @@ import SplashScreen from "@/components/SplashScreen";
 import copheLogo from "@/assets/cophe-mark-96.jpg";
 import ColorBarStack from "@/components/ColorBarStack";
 import FrameStepper from "@/components/FrameStepper";
-import { SidebarSection, SidebarGroup, SidebarSectionsContext, useSidebarSectionsController } from "@/components/SidebarSection";
+import { DockedGroup, SidebarSection, SidebarGroup, SidebarSectionsContext, useSidebarSectionsController } from "@/components/SidebarSection";
 import { CrosshairInfo } from "@/components/CrosshairInfo";
 import { DrawingPanel } from "@/components/DrawingPanel";
 import { LesionQcDialog, SHOW_PLANE_EVENT } from "@/components/LesionQcDialog";
@@ -38,20 +38,23 @@ import { FirstRun } from "@/components/FirstRun";
 import { HomeScreen } from "@/components/HomeScreen";
 import { CommandPalette } from "@/components/CommandPalette";
 import { AppTitleBar } from "@/components/AppTitleBar";
-import { Movable, DockProvider, DockArea, DockLane } from "@/components/Movable";
+import { Movable, DockProvider, DockLane, DockTree, toggleSide } from "@/components/Movable";
+import { placedKinds, treeOf } from "@/lib/dockTree";
+import { DockLayoutsMenu, applyLayout, saveLayout } from "@/components/DockLayoutsMenu";
+import { DockTestPanels, randomLayout, setTestPanels } from "@/components/DockTestPanels";
 import { insideGrid, publishCrosshairValues, valuesByLayer } from "@/lib/crosshairValues";
 import { BesideReadout } from "@/components/BesideReadout";
 import { SECTIONS, SECTION_IDS } from "@/lib/sections";
 import { allPresets, applyPreset } from "@/lib/presets";
 import { InspectorContext, inspectorSummary } from "@/lib/inspector";
-import { getPref, usePreference, writePref, HEADER_BUTTON_IDS } from "@/lib/preferences";
-import { layoutReducer } from "@/lib/panelLayout";
+import { getPref, usePrefSelector, usePreference, writePref, HEADER_BUTTON_IDS } from "@/lib/preferences";
 import { markFresh } from "@/lib/viewer/effects";
 import { useShortcutHints } from "@/hooks/useShortcutHints";
 import { useFlipReorder } from "@/hooks/useFlipReorder";
 import { useDragReorder } from "@/hooks/useDragReorder";
 import { useWindowLook } from "@/hooks/useWindowLook";
 import { showScreenshotToast } from "@/components/ScreenshotToast";
+import { checkForUpdate } from "@/lib/updateCheck";
 import { NiftiHeaderDialog, NiftiHeaderContext } from "@/components/NiftiHeaderDialog";
 import { useLesionQcIdle } from "@/hooks/useLesionQcIdle";
 import { useClickOutside } from "@/hooks/use-click-outside";
@@ -253,6 +256,10 @@ export default function Dashboard() {
   // grows to full size now (electron.js growToFull) — also when the first base
   // load failed, so the viewer's error shows instead of a small window for 20 s.
   useEffect(() => { if (viewerReady || baseLoadFailed) window.mrlatte?.appReady?.(); }, [viewerReady, baseLoadFailed]);
+  // Preferences ▸ Notifications ▸ Tell me about new versions (lib/updateCheck.js):
+  // once the viewer is up, and again whenever the switch is turned on.
+  const updateCheckOn = usePrefSelector("updateCheck", (v) => v);
+  useEffect(() => { if (updateCheckOn && viewerReady) checkForUpdate(); }, [updateCheckOn, viewerReady]);
   // Panel chrome: collapsing hides the sidebar/topbar visually (width/height
   // squeezed to 0 via CSS) but keeps their contents mounted, so section
   // open/closed state and in-progress panel inputs (measurements, drawing,
@@ -553,11 +560,35 @@ export default function Dashboard() {
   // Moved panels in this preset's layout: the sidebar's top row then offers to
   // put every one back (owner, inbox 25 Nov).
   const [movablePanelsOn] = usePreference("movablePanels");
-  const [panelLayoutsNow] = usePreference("panelLayouts");
   const [activePresetNow] = usePreference("activePreset");
-  const panelsMoved = movablePanelsOn
-    && Object.keys(panelLayoutsNow?.[activePresetNow || "default"] || {}).some((k) => k !== "_docks");
-  const undockAll = () => writePref("panelLayouts", layoutReducer(getPref("panelLayouts"), { type: "reset", preset: getPref("activePreset") || "default" }));
+  // Only what the dashboard needs from the layouts (a drop re-renders the
+  // docks, not the whole dashboard): moved at all, and the sections moved.
+  const layoutNow = usePrefSelector("panelLayouts", (all) => {
+    const t = treeOf(all, activePresetNow || "default");
+    const kinds = placedKinds(t);
+    return `${kinds.length || t.toolbar ? 1 : 0}|${kinds.filter((k) => k.startsWith("section-")).sort().join(",")}`;
+  });
+  const [movedFlag, movedSections] = layoutNow.split("|");
+  const panelsMoved = movablePanelsOn && movedFlag === "1";
+  // A sidebar group whose every section is docked or floating has no heading
+  // left to show (its sections are rows under "Docked").
+  const [movableSectionsOn] = usePreference("movableSections");
+  const groupAway = (group) => movablePanelsOn && movableSectionsOn && SECTIONS.filter((x) => x.group === group)
+    .every((x) => movedSections.split(",").includes(x.id));
+  // With every section docked or floating the sidebar holds only their rows:
+  // it narrows so the docks and the viewer get the room.
+  const sidebarShownWidth = ["Volumes", "Analysis", "Reference"].every(groupAway) ? Math.min(sidebarWidth, 280) : sidebarWidth;
+  const [panelsLocked] = usePreference("panelsLocked");
+  const [savedLayouts] = usePreference("savedLayouts");
+  // Locked: grips show no drag cursor (index.css).
+  useEffect(() => {
+    if (panelsLocked) document.documentElement.setAttribute("data-panels-locked", "");
+    else document.documentElement.removeAttribute("data-panels-locked");
+  }, [panelsLocked]);
+  const undockAll = () => {
+    const { [getPref("activePreset") || "default"]: _gone, ...rest } = getPref("panelLayouts") || {};
+    writePref("panelLayouts", rest);
+  };
   // Preferences > Viewer > Readout, and the sidebar's header buttons.
   const [readoutMode] = usePreference("readout");
   const [headerButtons] = usePreference("headerButtons");
@@ -3031,6 +3062,18 @@ export default function Dashboard() {
       { id: "open-sections", title: "Open all sections", group: "Command", run: () => setAllSectionsOpen(true) },
       { id: "panels-home", title: "Put every panel back", group: "Command",
         run: undockAll },
+      // Dock stress testing (components/DockTestPanels.jsx; owner, 27 Nov).
+      { id: "panels-lock", title: "Lock or unlock the panel layout", group: "Command", keys: "Ctrl Alt L", run: () => writePref("panelsLocked", !getPref("panelsLocked")) },
+      ...["left", "right", "top", "bottom"].map((edge) => ({
+        id: `dock-hide-${edge}`, title: `Collapse or open the panels ${edge === "left" || edge === "right" ? `to the ${edge} of` : edge === "top" ? "above" : "below"} the viewer`, group: "Command",
+        run: () => toggleSide(edge),
+      })),
+      { id: "layout-save", title: "Save this panel layout (as “Layout n”)", group: "Command",
+        run: () => { const n = Object.keys(getPref("savedLayouts") || {}).length + 1; saveLayout(`Layout ${n}`); } },
+      ...Object.keys(savedLayouts || {}).map((n) => ({ id: `layout-apply-${n}`, title: `Panel layout: ${n}`, group: "Command", run: () => applyLayout(n) })),
+      { id: "dock-test-add", title: "Dock stress test: add 8 test panels", group: "Command", run: () => setTestPanels(8) },
+      { id: "dock-test-random", title: "Dock stress test: random layout", group: "Command", run: () => randomLayout() },
+      { id: "dock-test-remove", title: "Dock stress test: remove the test panels", group: "Command", run: () => setTestPanels(0) },
       { id: "toggle-radiological", title: "Switch radiological / neurological (R L, L R)", group: "Command", run: () => setRadiological((v) => !v) },
       { id: "flip-nose", title: "Flip the sagittal view (nose left or right)", group: "Command", run: () => setSagittalNoseLeft((v) => !v) },
       menu("toggle-toolbar", "Show or hide the toolbar"),
@@ -3082,10 +3125,10 @@ export default function Dashboard() {
         className={`flex-shrink-0 bg-panel flex flex-col overflow-hidden ${
           sidebarDragging || peeking || !sidebarAnimates ? "" : "transition-[width] duration-150"
         } ${peeking ? "absolute bottom-0 left-14 top-0 z-40 border-r border-edge shadow-elev-2" : effectiveSidebarCollapsed || focusMode ? "w-0" : ""}`}
-        style={peeking ? { width: RAIL_PEEK_WIDTH } : effectiveSidebarCollapsed || focusMode ? undefined : { width: sidebarWidth }}
+        style={peeking ? { width: RAIL_PEEK_WIDTH } : effectiveSidebarCollapsed || focusMode ? undefined : { width: sidebarShownWidth }}
         data-testid="sidebar"
       >
-        <div className="flex flex-col h-full" style={{ width: peeking ? RAIL_PEEK_WIDTH : sidebarWidth }}>
+        <div className="flex flex-col h-full" style={{ width: peeking ? RAIL_PEEK_WIDTH : sidebarShownWidth }}>
           {peekSection && (
             <div className="flex h-11 flex-shrink-0 items-center gap-2 border-b border-border pl-3.5 pr-2" data-testid="rail-peek-header">
               {PeekIcon && <PeekIcon size={15} className="flex-shrink-0" />}
@@ -3193,6 +3236,16 @@ export default function Dashboard() {
                   <PanelsTopLeft size={16} />
                 </button>
               )}
+              {/* Named layouts and the layout lock (owner, 27 Nov). */}
+              {movablePanelsOn && <DockLayoutsMenu />}
+              {movablePanelsOn && (
+                <button type="button" onClick={() => writePref("panelsLocked", !panelsLocked)} className="icon-btn h-7 w-7 flex-shrink-0"
+                  aria-pressed={!!panelsLocked} data-testid="sidebar-lock-layout"
+                  title={panelsLocked ? "The panel layout is locked: click to unlock (Ctrl+Alt+L)" : "Lock the panel layout (Ctrl+Alt+L)"}
+                  aria-label={panelsLocked ? "Unlock the panel layout" : "Lock the panel layout"}>
+                  {panelsLocked ? <Lock size={15} /> : <LockOpen size={15} />}
+                </button>
+              )}
               <span className="mx-1 h-4 w-px flex-shrink-0 bg-border" />
               <button type="button" onClick={collapseSidebar} className="icon-btn h-7 w-7 flex-shrink-0 text-foreground"
                 title="Collapse sidebar" aria-label="Collapse sidebar" data-testid="sidebar-collapse-toggle">
@@ -3213,7 +3266,7 @@ export default function Dashboard() {
           )}
           <nav ref={sectionsNavRef} aria-label="Sections" className={`flex-1 overflow-y-auto thin-scroll px-2 py-2.5 ${customOrder ? "flex flex-col" : ""}`} data-peek-nav={peeking || undefined}
             onContextMenu={openSectionMenu}>
-          {!customOrder && <SidebarGroup>Volumes</SidebarGroup>}
+          {!customOrder && !groupAway("Volumes") && <SidebarGroup>Volumes</SidebarGroup>}
           {/* === 1. Base Volume === */}
           <BaseVolumeSection
             viewerReady={viewerReady}
@@ -3403,7 +3456,7 @@ export default function Dashboard() {
             onNotesChange={handleNotesChange}
           />
 
-          {!customOrder && <SidebarGroup>Analysis</SidebarGroup>}
+          {!customOrder && !groupAway("Analysis") && <SidebarGroup>Analysis</SidebarGroup>}
           {/* === 4a. Report: one place for a lesion's report (inbox 2 Nov) === */}
           <ReportSection
             open={reportSectionOpen}
@@ -3480,7 +3533,7 @@ export default function Dashboard() {
             />
           </SidebarSection>
 
-          {!customOrder && <SidebarGroup>Reference</SidebarGroup>}
+          {!customOrder && !groupAway("Reference") && <SidebarGroup>Reference</SidebarGroup>}
           {/* === 6. Atlases === */}
           <AtlasesSection
             stdAtlasActive={stdAtlasActive}
@@ -3570,6 +3623,7 @@ export default function Dashboard() {
           />
 
 
+          <DockedGroup style={customOrder ? { order: SECTION_IDS.length } : undefined} />
           <p className="px-2.5 pb-1 pt-4 text-[11.5px] leading-relaxed text-subtle" style={customOrder ? { order: SECTION_IDS.length } : undefined}>
             Atlases: AAL · Harvard-Oxford · Jülich (white matter). Retinotopy: Benson 2014 + Wang 2015. Cerebellum excluded in retinotopy.
           </p>
@@ -3684,19 +3738,13 @@ export default function Dashboard() {
           Files dropped anywhere on the viewer are opened by the app (named,
           listed, classified as base or overlay) — onDropCapture runs before
           niivue's own canvas listener, which would swallow the event. */}
-      {/* Movable panels (components/Movable.jsx): a dock area on each side of
-          the viewer (left and right full height, top and bottom between
-          them, and left and right again between top and bottom), and the
-          toolbar's own lanes next to the viewer. Each takes no
-          room while nothing is docked in it. */}
-      <div className="flex min-h-0 min-w-0 flex-1">
-      <DockArea side="left" />
+      {/* Movable panels (components/Movable.jsx, lib/dockTree.js): the space
+          beside the sidebar is one layout tree of tiles, the viewer one of
+          them; the toolbar's own lanes stay inside the viewer's tile. */}
+      <DockTree className="flex min-h-0 min-w-0 flex-1" viewer={
+      <div className="flex h-full min-h-0 w-full min-w-0">
       <DockLane side="left" />
-      <div className="flex min-h-0 min-w-[240px] flex-1 flex-col">
-      <DockArea side="top" />
-      {/* Left / right docks can also sit between the top and bottom ones. */}
-      <div className="flex min-h-0 min-w-0 flex-1">
-      <DockArea side="innerLeft" />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <main
         className={`flex-1 flex flex-col min-h-[160px] min-w-[240px] ${whiteBackground ? "bg-white" : "bg-black"} relative`}
         data-testid="viewer-main"
@@ -4174,7 +4222,7 @@ export default function Dashboard() {
           {!focusMode && readoutMode === "chip" && (
             <Movable kind="readout" title="Readout">
               {({ grip, floating, docked, dragProps, home }) => {
-                const stacked = docked === "left" || docked === "right";
+                const stacked = !!docked;
                 const info = <CrosshairInfo bare={floating || !!docked} stacked={stacked} mm={crosshairMM} vox={crosshairVox} values={crosshairValues} labels={crosshairLabels} />;
                 if (floating) return info;
                 // Docked: only the numbers; the grip shows on hover (owner, 10 Nov:
@@ -4295,14 +4343,11 @@ export default function Dashboard() {
           </div>
         )}
       </main>
-      <DockArea side="innerRight" />
-      </div>
       <DockLane side="bottom" />
-      <DockArea side="bottom" />
       </div>
       <DockLane side="right" />
-      <DockArea side="right" />
       </div>
+      } />
 
       {/* The inspector: the open layers' settings (lib/inspector.js). */}
       {inspectorOn && inspectedLive.length > 0 && (
@@ -4480,6 +4525,7 @@ export default function Dashboard() {
       />
       </div>
     </div>
+    <DockTestPanels />
     </DockProvider>
     </ColorLockContext.Provider>
     </TransformPivotContext.Provider>

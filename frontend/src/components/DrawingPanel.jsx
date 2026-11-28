@@ -571,7 +571,7 @@ export const DrawingPanel = ({
   );
 
   return (
-    <div ref={rootRef} className="space-y-3" data-testid="drawing-panel">
+    <div ref={rootRef} className="space-y-3" data-testid="drawing-panel" data-flow="">
       <button
         onClick={toggleEnabled}
         className={`w-full flex items-center justify-center gap-2 px-3 py-2 text-[12.5px] font-medium transition-colors border ${

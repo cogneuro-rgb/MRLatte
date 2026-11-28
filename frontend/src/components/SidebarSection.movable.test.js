@@ -2,6 +2,8 @@ import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { writePref } from "@/lib/preferences";
 import { SidebarSection } from "@/components/SidebarSection";
+import { DockProvider, DockTree } from "@/components/Movable";
+import { dockPanels, emptyLayout } from "@/lib/dockTree";
 
 jest.mock("@/hooks/use-modules", () => ({
   useCapability: () => true,
@@ -44,18 +46,29 @@ test("with movable panels on, the row has a grip and the content shows once", ()
   expect(document.querySelectorAll('[data-testid="probe"]')).toHaveLength(1);
 });
 
-test("floating moves the content into a card without remounting it, and docking back returns it", () => {
+test("floating moves the content into a card without remounting it, and putting it back returns it", () => {
   writePref("movablePanels", true);
-  draw();
+  const drawAll = () => act(() => {
+    root.render(
+      <DockProvider>
+        <nav aria-label="Sections"><SidebarSection title="Lesion masks" testId="section-lesion"><Probe /></SidebarSection></nav>
+        <DockTree viewer={<div />} />
+      </DockProvider>,
+    );
+  });
+  drawAll();
   expect(mounts).toBe(1);
-  act(() => writePref("panelLayouts", { default: { "section-lesion": { dock: "float", x: 50, y: 80 } } }));
-  const card = document.querySelector('[data-testid="floating-section-lesion"]');
+  act(() => writePref("panelLayouts", {
+    default: dockPanels(emptyLayout(), ["section-lesion"], { float: { x: 50, y: 80, w: 300, h: 300 } }),
+  }));
+  drawAll();
+  const card = document.querySelector('[data-floating][data-float-kinds="section-lesion"]');
   expect(card).not.toBeNull();
   expect(card.querySelector('[data-testid="probe"]')).not.toBeNull();
-  expect(host.querySelector('[data-testid="probe"]')).toBeNull();
+  expect(host.querySelector('nav [data-testid="probe"]')).toBeNull();
   expect(mounts).toBe(1);
   act(() => card.querySelector('[data-testid="dock-back-section-lesion"]').click());
-  expect(document.querySelector('[data-testid="floating-section-lesion"]')).toBeNull();
-  expect(host.querySelector('[data-testid="probe"]')).not.toBeNull();
+  expect(document.querySelector('[data-floating][data-float-kinds="section-lesion"]')).toBeNull();
+  expect(host.querySelector('nav [data-testid="probe"]')).not.toBeNull();
   expect(mounts).toBe(1);
 });

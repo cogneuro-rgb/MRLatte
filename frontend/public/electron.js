@@ -13,7 +13,7 @@
 //   set MRLATTE_RES_DIR=<repo>\dist\MRLatte && npx electron .
 // which points resourcesDir() at an assemble-bundle.ps1 output folder.
 
-const { app, BrowserWindow, Menu, shell, dialog, ipcMain, session, nativeTheme } = require("electron");
+const { app, BrowserWindow, Menu, shell, dialog, ipcMain, session, nativeTheme, net } = require("electron");
 
 // Tests only: run against a throwaway profile. MRLATTE_USER_DATA_DIR moves
 // userData (settings, recent files, browser cache and the single-instance
@@ -39,6 +39,7 @@ const http = require("http");
 const zlib = require("zlib");
 const { spawn, execFile } = require("child_process");
 const { parseMrlatteDeepLink, ALLOWED_EXT_RE } = require("./deepLinkParser");
+const { RELEASES_API, readRelease } = require("./updateCheck");
 
 const BACKEND_PORT = 8001;
 const APP_URL = `http://127.0.0.1:${BACKEND_PORT}/`;
@@ -706,6 +707,20 @@ function onServiceCrash(name, code) {
 // IPC (local file save/open) — unchanged, works regardless of loaded URL
 // --------------------------------------------------------------------------- //
 function registerIpc() {
+  // Preferences ▸ Notifications ▸ Tell me about new versions (updateCheck.js): one
+  // GET to GitHub, through net.fetch so a hospital's system proxy applies.
+  ipcMain.handle("mrlatte:checkForUpdate", async () => {
+    try {
+      const res = await net.fetch(RELEASES_API, {
+        headers: { Accept: "application/vnd.github+json", "User-Agent": "MRLatte-update-check" },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) return { latest: null, error: `HTTP ${res.status}` };
+      return readRelease(await res.json(), app.getVersion());
+    } catch (e) {
+      return { latest: null, error: String(e?.message || e) };
+    }
+  });
   ipcMain.handle("mrlatte:saveWorkspace", async (e, json, name) => {
     const win = BrowserWindow.fromWebContents(e.sender);
     // A suggested name only (basename; the user picks the folder).

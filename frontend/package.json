@@ -91,6 +91,7 @@
       "build/electron.js",
       "build/preload.js",
       "build/deepLinkParser.js",
+      "build/updateCheck.js",
       "electron/**/*",
       "package.json"
     ],

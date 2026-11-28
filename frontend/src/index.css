@@ -903,15 +903,39 @@ canvas.niivue-canvas:focus-visible {
 @media (prefers-reduced-motion: reduce) { .sidebar-group { animation: none; } }
 
 /* Where a dragged panel will land (components/Movable.jsx DragOverlay). */
+/* The one preview of where a dragged panel lands: the box it will take, with
+   its name and where (owner, 27 Nov: "better previews", no second layer). */
 .dock-ghost {
     position: fixed;
     z-index: 90;
+    display: grid;
+    place-items: center;
     pointer-events: none;
-    border: 1.5px dashed hsl(var(--crema) / 0.8);
+    border: 2px solid hsl(var(--crema) / 0.85);
     border-radius: 8px;
-    background: hsl(var(--crema) / 0.14);
+    background: hsl(var(--crema) / 0.16);
+    box-shadow: inset 0 0 0 1px hsl(var(--background) / 0.5), 0 8px 28px -10px hsl(var(--crema) / 0.5);
     transition: left 90ms ease-out, top 90ms ease-out, width 90ms ease-out, height 90ms ease-out;
 }
+.dock-ghost[data-tab] { background: hsl(var(--crema) / 0.24); }
+.dock-ghost[data-none] { background: hsl(var(--muted-foreground) / 0.08); border-style: dashed; border-color: hsl(var(--muted-foreground) / 0.5); }
+.dock-ghost-chip {
+    display: flex;
+    max-width: calc(100% - 12px);
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    background: hsl(var(--panel) / 0.92);
+    box-shadow: 0 0 0 1px hsl(var(--edge));
+    font-size: 12px;
+    font-weight: 600;
+    color: hsl(var(--foreground));
+    text-align: center;
+}
+.dock-ghost-where { font-size: 11px; font-weight: 400; color: hsl(var(--muted-foreground)); }
+.dock-ghost-hint { font-size: 10.5px; font-weight: 400; color: hsl(var(--subtle-foreground)); }
 @media (prefers-reduced-motion: reduce) { .dock-ghost { transition: none; } }
 
 /* A brief glow (lib/viewer/effects.js): a section whose module just installed,
@@ -1150,39 +1174,154 @@ canvas.niivue-canvas:focus-visible {
     touch-action: none;
 }
 .panel-grip:active { cursor: grabbing; }
+/* While dragging: a thin bar on each viewer edge a panel can dock to. */
 .dock-target {
     position: fixed;
-    z-index: 90;
+    z-index: 89;
     pointer-events: none;
-    border: 1px dashed hsl(var(--crema-line));
-    border-radius: 8px;
-    background: hsl(var(--crema-tint) / 0.35);
+    border-radius: 2px;
+    background: hsl(var(--crema) / 0.35);
 }
 .dock-target[data-hot] {
-    background: hsl(var(--crema-tint));
+    background: hsl(var(--crema) / 0.9);
 }
 :root[data-performance] .dock-target { transition: none; }
 
-/* A dock area's divider between two panels, and its resizable inner edge:
-   a hairline that thickens to the crema line under the pointer. */
-.dock-divider {
-    position: relative;
+/* The layout tree (components/Movable.jsx DockTree): rows and columns of
+   tiles; the viewer is one. Docked panels and the viewer sit in one layer laid
+   over their tiles, so moving them never remounts them. */
+.dock-root { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+/* Each tile at the box lib/dockTree.js layoutTree gives it. */
+.dock-tile { position: absolute; display: flex; min-width: 0; min-height: 0; }
+.dock-layer { position: absolute; display: flex; min-width: 0; min-height: 0; }
+.dock-slot {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: hsl(var(--panel));
+}
+.dock-slot[data-flash] { animation: glow-once 0.9s ease-out both; }
+/* A tile: its tab bar and its body. */
+.dock-group { background: hsl(var(--panel)); }
+.dock-group-body { flex: 1 1 0; min-height: 0; min-width: 0; }
+.dock-tabbar {
+    display: flex;
+    height: 30px;
+    flex-shrink: 0;
+    align-items: stretch;
+    gap: 1px;
+    padding: 0 3px;
+    overflow: hidden;
+    border-bottom: 1px solid hsl(var(--border));
+    background: hsl(var(--background));
+    cursor: grab;
     touch-action: none;
 }
-.dock-divider::after {
-    content: "";
+.dock-tab {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    max-width: 200px;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px 0 10px;
+    font-size: 12px;
+    color: hsl(var(--muted-foreground));
+    cursor: grab;
+    transition: background-color 120ms, color 120ms;
+}
+.dock-tab:hover { background: hsl(var(--panel-hover)); color: hsl(var(--foreground)); }
+.dock-tab[aria-selected="true"] {
+    background: hsl(var(--panel));
+    color: hsl(var(--foreground));
+    font-weight: 600;
+    box-shadow: inset 0 2px 0 hsl(var(--crema-line));
+}
+.dock-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-tab-close {
+    display: grid;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    place-items: center;
+    border-radius: 4px;
+    color: hsl(var(--subtle-foreground));
+    opacity: 0;
+}
+.dock-tab:hover .dock-tab-close, .dock-tab[aria-selected="true"] .dock-tab-close, .dock-tab-close:focus-visible { opacity: 1; }
+.dock-tab-close:hover { background: hsl(var(--panel-active)); color: hsl(var(--foreground)); }
+.dock-bar-btn {
+    display: grid;
+    width: 24px;
+    flex-shrink: 0;
+    place-items: center;
+    color: hsl(var(--subtle-foreground));
+}
+.dock-bar-btn:hover { color: hsl(var(--foreground)); background: hsl(var(--panel-hover)); }
+/* A collapsed tile: a strip of its panels' icons. */
+.dock-strip {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    background: hsl(var(--background));
+    cursor: grab;
+}
+.dock-strip-btn {
+    display: grid;
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+    place-items: center;
+    border-radius: 6px;
+    color: hsl(var(--muted-foreground));
+}
+.dock-strip-btn:hover { background: hsl(var(--panel-hover)); color: hsl(var(--foreground)); }
+/* The line between two tiles (the clear seams, owner 27 Nov): drag to
+   resize, double-click to share equally. */
+.dock-sash {
     position: absolute;
-    inset: 2px 0;
-    background: hsl(var(--border));
+    background: hsl(var(--background));
+    touch-action: none;
 }
-.dock-divider[aria-orientation="vertical"]::after { inset: 0 2px; }
-.dock-divider:hover::after,
-.dock-divider:active::after,
-.dock-edge:hover,
-.dock-edge:active {
-    background: hsl(var(--crema-line));
+.dock-sash::after { content: ""; position: absolute; background: hsl(var(--edge)); transition: background-color 120ms; }
+.dock-sash-v { cursor: col-resize; }
+.dock-sash-v::after { top: 0; bottom: 0; left: 2px; width: 2px; }
+.dock-sash-h { cursor: row-resize; }
+.dock-sash-h::after { left: 0; right: 0; top: 2px; height: 2px; }
+.dock-sash:hover::after, .dock-sash:active::after { background: hsl(var(--crema-line)); }
+:root[data-panels-locked] .dock-sash { cursor: default; pointer-events: none; }
+:root[data-panels-locked] .panel-grip, :root[data-panels-locked] .dock-tabbar, :root[data-panels-locked] .dock-tab,
+:root[data-panels-locked] .dock-strip { cursor: default; }
+/* A docked section's body: in a slot wide enough, its blocks flow side by
+   side in columns instead of one tall stack (owner, 27 Nov). A section made
+   of one block marks the part that flows with data-flow. */
+.dock-body { container-type: inline-size; }
+@container (min-width: 560px) {
+    .dock-flow > * > :not(:has(> [data-flow]:only-child)),
+    .dock-flow [data-flow] {
+        columns: 260px;
+        column-gap: 16px;
+    }
+    .dock-flow > * > :not(:has(> [data-flow]:only-child)) > *,
+    .dock-flow [data-flow] > * {
+        margin-top: 0 !important;
+        margin-bottom: 10px;
+    }
+    /* A long block (a list) may continue in the next column, between its
+       rows, never through one. */
+    .dock-flow > * > :not(:has(> [data-flow]:only-child)) > * > *,
+    .dock-flow [data-flow] > * > * {
+        break-inside: avoid;
+    }
 }
-.dock-edge { touch-action: none; }
+/* The sidebar's rows for sections docked or floating elsewhere. */
+.docked-group:not(:has([data-docked-row])) { display: none; }
 
 /* A floating card slides into its place (a snap, a clamp after the window
    shrinks) unless it is being moved or resized; the line it snapped to shows

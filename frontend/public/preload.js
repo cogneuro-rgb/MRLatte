@@ -41,6 +41,8 @@ contextBridge.exposeInMainWorld("mrlatte", {
   addRecent: (filePath, name, thumb) => ipcRenderer.invoke("mrlatte:addRecent", { filePath, name, thumb }),
   openRecent: (filePath) => ipcRenderer.invoke("mrlatte:openRecent", filePath),
   clearRecent: () => ipcRenderer.invoke("mrlatte:clearRecent"),
+  // Whether a newer MRLatte release exists: { latest, url } or { latest: null }.
+  checkForUpdate: () => ipcRenderer.invoke("mrlatte:checkForUpdate"),
   // A screenshot, saved straight to Pictures/MRLatte; resolves to { filePath }.
   // revealScreenshot opens it (open=true) or shows it in its folder; only a
   // path saveScreenshot returned works.

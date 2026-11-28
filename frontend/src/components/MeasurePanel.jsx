@@ -237,7 +237,7 @@ export const MeasurePanel = ({
   );
 
   return (
-    <div className="space-y-4" data-testid="measure-panel">
+    <div className="space-y-4" data-testid="measure-panel" data-flow="">
       {/* Export everything computed in this panel as one CSV file. */}
       <button
         className={`w-full ${btn}`}

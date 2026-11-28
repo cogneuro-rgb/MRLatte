@@ -8,7 +8,7 @@ import { SectionOrderList } from "@/components/SectionOrderList";
 import { PresetCards } from "@/components/PresetCards";
 import { useTheme } from "@/hooks/use-theme";
 import { resetPrefs, usePreference, HEADER_BUTTON_IDS } from "@/lib/preferences";
-import { layoutReducer } from "@/lib/panelLayout";
+import { checkForUpdate } from "@/lib/updateCheck";
 
 const LOOKS = [["system", "System"], ["light", "Light"], ["dark", "Dark"]];
 // The toolbar's own layouts (Dashboard SLICE_MODES) and crosshair colours.
@@ -83,6 +83,7 @@ export const PreferencesDialog = ({ open, onOpenChange, now }) => {
   const [transparency, setTransparency] = usePreference("transparency");
   const [performance, setPerformance] = usePreference("performanceMode");
   const [notify, setNotify] = usePreference("jobNotifications");
+  const [updates, setUpdates] = usePreference("updateCheck");
   const [screenshotAsk, setScreenshotAsk] = usePreference("screenshotAsk");
   const [inspector, setInspector] = usePreference("inspectorPanel");
   const [uiScale, setUiScale] = usePreference("uiScale");
@@ -268,7 +269,7 @@ export const PreferencesDialog = ({ open, onOpenChange, now }) => {
               </Row>
               <Row title="Put everything back" hint="Docks every panel and every floating section where it started, for the preset in use. A section's order is kept (see Sections and their order).">
                 <button type="button" className="btn-mini" data-testid="pref-panels-reset"
-                  onClick={() => setLayouts(layoutReducer(layouts, { type: "reset", preset: presetKey }))}>Reset</button>
+                  onClick={() => { const { [presetKey]: _gone, ...rest } = layouts || {}; setLayouts(rest); }}>Reset</button>
               </Row>
             </>
           )}
@@ -286,6 +287,13 @@ export const PreferencesDialog = ({ open, onOpenChange, now }) => {
         <Row title="Tell me when a long job ends"
           hint="A system notification when network mapping, tract dissection or a report finishes while MRLatte isn't the window in front. It names the job, never the scan.">
           <Switch checked={notify} onCheckedChange={setNotify} label="Tell me when a long job ends" testId="pref-job-notifications" />
+        </Row>
+        <Row title="Tell me about new versions"
+          hint="At start-up, asks GitHub whether a newer MRLatte has been released, and says so with a link to its page. Nothing is downloaded or installed, and nothing about you or your scans is sent.">
+          <button type="button" className="btn-mini" onClick={() => checkForUpdate({ manual: true })} data-testid="pref-update-check-now">
+            Check now
+          </button>
+          <Switch checked={updates} onCheckedChange={setUpdates} label="Tell me about new versions" testId="pref-update-check" />
         </Row>
       </Group>
     ),

@@ -50,7 +50,7 @@ export const LongitudinalPanel = ({ onDiffLoaded }) => {
     "flex items-center gap-2 cursor-pointer border border-dashed border-border bg-panel px-3 py-2 text-[12px] text-foreground hover:border-muted-foreground transition-colors";
 
   return (
-    <div className="space-y-3" data-testid="longitudinal-panel">
+    <div className="space-y-3" data-testid="longitudinal-panel" data-flow="">
       <div className="flex items-center gap-2 cap text-subtle">
         <GitCompareArrows size={11} /> baseline vs follow-up
       </div>

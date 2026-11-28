@@ -606,8 +606,8 @@ export function createDrawingApi(ctx, {
       try {
         const bytes = await nv.saveImage({ filename: "", isSaveDrawing: true });
         if (!(bytes instanceof Uint8Array)) return null;
-        // niivue copies the base volume's header, and the bundled MNI template's
-        // qform disagrees with its sform by ~150 mm — so make them agree before
+        // niivue copies the base volume's header, and the MNI template seeded by
+        // builds before 0.6.0 has a qform ~150 mm off its sform (any scan can) — so make them agree before
         // the drawing leaves the app (see lib/niftiHeader.js).
         harmonizeQformWithSform(bytes);
         // A base that was moved by hand (volumeApi.setBaseTransform): the

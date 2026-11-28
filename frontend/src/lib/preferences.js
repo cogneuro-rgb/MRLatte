@@ -37,6 +37,11 @@ export const DEFAULT_PREFS = {
   performanceMode: false,
   // A system notification when a long job ends while MRLatte isn't in front.
   jobNotifications: true,
+  // Ask GitHub at start-up whether a newer release exists, and only say so
+  // (public/updateCheck.js). Off by default: MRLatte makes no network
+  // request on its own unless asked. updateSeen: the version last announced.
+  updateCheck: false,
+  updateSeen: "",
   // Draw the 3D view at a lower resolution while it is being rotated (as
   // Blender does). Its own setting; Performance mode turns it on too.
   lowResWhileRotating: false,
@@ -56,6 +61,10 @@ export const DEFAULT_PREFS = {
   movableSections: true,
   // Where the movable panels sit, per preset (lib/panelLayout.js).
   panelLayouts: {},
+  // Nothing moves while this is on (Ctrl+Alt+L, the sidebar's lock).
+  panelsLocked: false,
+  // Named panel layouts the user saved: { name: one preset's layout }.
+  savedLayouts: {},
   // The toolbar docked left or right: icons only (false) or with names.
   toolbarExpanded: false,
   // Text size of the whole interface, in % (the desktop app's page zoom), and
@@ -122,6 +131,7 @@ function valid(key, value) {
   // Shapes lib/presets.js cleans on read; here only the container is checked.
   if (key === "customPresets") return Array.isArray(value) && value.every((v) => v && typeof v === "object" && !Array.isArray(v));
   if (key === "panelLayouts") return !Array.isArray(value) && value !== null;
+  if (key === "savedLayouts") return !Array.isArray(value) && value !== null;
   if (key === "presetEdits") return !Array.isArray(value) && value !== null;
   if (PREF_CHOICES[key]) return PREF_CHOICES[key].includes(value);
   if (PREF_RANGES[key]) {
@@ -183,6 +193,14 @@ export function resetPrefs(keep = RESET_KEEPS) {
 export function subscribePrefs(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
+}
+
+/** A string derived from one preference (`select(value)`), re-rendering only
+ *  when that string changes: a component that needs a small part of a big
+ *  preference (the panel layouts) doesn't re-render on every change to it. */
+export function usePrefSelector(key, select) {
+  const read = () => select(getPref(key));
+  return useSyncExternalStore(subscribePrefs, read, read);
 }
 
 /** [value, set] for one preference, re-rendering when it changes. */

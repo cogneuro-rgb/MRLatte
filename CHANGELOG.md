@@ -28,9 +28,10 @@ MRLatte for macOS, one Report section for lesion reports, and fixes from the inb
   under the DRAW MODE badge, updated as you draw (Preferences > Drawing turns it off).
 - **A quality note's Go to shows its view large**: the viewer switches to the asymmetric layout with
   the note's view in the big slot.
-- **Movable panels** (same place, off by default): drag the layer settings, the toolbar or the
-  readout by their grip. Drop on a highlighted edge of the viewer to dock there, anywhere else to
-  float it. Each preset remembers its own layout; Esc cancels a drag.
+- **Movable panels** (same place, off by default): drag the layer settings, the readout or any
+  sidebar section by its grip into a layout of tiles around the viewer, or float it (see "Movable
+  panels, redone" below). The toolbar moves to any side of the viewer. Each preset remembers its own
+  layout; Esc cancels a drag.
 - **Draw mask in a narrow sidebar** now keeps the brush radius in view, on one compact row.
 - Everything new is off or still when Performance mode or Reduce Motion is on.
 
@@ -116,8 +117,17 @@ do it, so an older one works as before):
   The toolbar still changes each for the session; a workspace that saved its own view opens as saved.
 - **The drawing's background quality check** can be switched off, or wait longer or shorter than
   the 30 s it waited before.
+- **Tell me about new versions** (Preferences ▸ Notifications, off by default): at start-up the
+  desktop app asks GitHub whether a newer MRLatte has been released and, if so, says so once with a
+  link to the release page. Nothing is downloaded or installed, and nothing about you or your scans
+  is sent. Check now asks straight away.
 
 ### Fixed and improved
+- **The bundled MNI152 template's header is fixed.** Its qform had the voxel size but no offset,
+  while its sform held the real MNI position, so tools that read the qform (ANTs, ITK-SNAP) placed
+  the template about 150 mm away. Both now agree; the image itself is unchanged. Exports were already
+  corrected; installs updated from an earlier version keep their copy until the template is
+  reinstalled from the Atlas Manager.
 - **Longitudinal comparison always aligns the follow-up to the baseline**, also when both scans
   share a voxel grid (the head may have moved between sessions). It moves and turns the scan
   (rigid registration) and never stretches it, so real change such as lesion growth stays visible.
@@ -156,17 +166,24 @@ do it, so an older one works as before):
   dark mode, search, screenshot, focus mode, shortcuts and Preferences. The desktop app's title bar
   already names MRLatte, so the logo, name and version left the sidebar (the title bar logo's tooltip
   gives the version), and the preset chip left the title bar.
-- **Movable panels, redone** (Preferences ▸ Sidebar ▸ Panels):
-  - Four dock areas, one on each side of the viewer. Panels docked on one side stack and share it,
-    with a divider between each pair; the area's inner edge sets its size; the viewer keeps at least
-    240 px, and the areas give way first in a small window.
-  - Floating cards resize from their edges and corners, snap to the window, the viewer, the dock
-    areas and each other (a guide line shows what they caught), and slide into place on release.
-  - Every sidebar section can dock beside the viewer too, not only float.
-  - The toolbar docked left or right is a strip of icons with an expand button that shows the names;
-    its menus open beside it.
-  - The readout, docked or floating, is only the numbers: no header, the grip and the put-back button
-    show on hover.
+- **Movable panels, redone** (Preferences ▸ Sidebar ▸ Panels): the layout is one set of tiles in
+  rows and columns, the way a code editor's split views work, and the viewer is one of the tiles.
+  What you build is what you get: nothing is rearranged for you.
+  - Drop a panel in the middle of a tile to add it as a tab, near a tile's edge to split that tile
+    (it takes that half), on a tab bar to put the tab exactly there, or along the very edge of the
+    layout for a full-height or full-width tile. One preview box shows where it will land and says
+    so in words. Hold Shift to float the panel instead, or Alt to swap two panels.
+  - Drag a tab to move one panel, or the empty part of a tab bar to move the whole group. Each tile
+    can collapse to a strip of icons, float, or go back to the sidebar; × on a tab puts that panel
+    back.
+  - Drag the line between two tiles to resize them; double-click it to share the space equally.
+  - Floating cards hold tabs too, resize from their edges and corners and snap into place.
+  - In a small window every tile keeps a header and the viewer keeps room for its toolbar and the
+    image (320 × 260); panels never reload when they move.
+  - Keyboard: Ctrl+Alt+Shift+arrow docks the focused panel along that edge of the layout, with F to
+    float it and Backspace to put it back; Ctrl+Alt+arrow collapses or opens the tiles on that side
+    of the viewer; Ctrl+Alt+L locks the layout. Named layouts can be saved and applied from the
+    sidebar header; layouts from earlier builds carry over.
 - **Level and Width sliders on the base volume.** The base card now has Level and Width sliders (with values you can type) under the Window range, so you can set from the sidebar what a right-drag sets. All three stay in step, and they move live while you right-drag in the viewer.
 - **Window is the first right-drag mode, and the default.** The toolbar order is now Window, Zoom, Pan, and a new session starts in Window (a saved workspace still restores its own mode).
 - **The window drag readout shows its limits.** The small grid now draws the reachable area as a red dotted line, so you can see the edge the dot stops at.
