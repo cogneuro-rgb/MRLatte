@@ -72,6 +72,63 @@ def t_threshold(pval, df):
     return float(_t.isf(pval / 2.0, df))
 
 
+_BLAS_THREADS = False  # not looked up yet
+
+
+def _blas_threads():
+    """(get, set) for OpenBLAS's thread count, or None when not found.
+
+    Specificity runs its permutations on threads, and several threads each
+    calling a multi-threaded OpenBLAS deadlocked in testing (OPENBLAS_NUM_THREADS
+    =4, one process spinning for hours). Holding OpenBLAS to one thread while
+    the permutations run avoids that, so without this switch they run on one
+    thread as before. It is OpenBLAS's own C API, found in the library numpy
+    ships (numpy.libs / numpy/.libs), so no extra package (threadpoolctl) is
+    needed. Symbol names differ by build: scipy_openblas_*64_ (numpy 2.x),
+    openblas_*64_ (numpy 1.26), or unsuffixed."""
+    global _BLAS_THREADS
+    if _BLAS_THREADS is not False:
+        return _BLAS_THREADS
+    _BLAS_THREADS = None
+    try:
+        import ctypes
+        import glob
+        import os
+        base = os.path.dirname(np.__file__)
+        paths = []
+        for d in (base + ".libs", os.path.join(base, ".libs"),
+                  os.path.join(os.path.dirname(base), "numpy.libs")):
+            paths += glob.glob(os.path.join(d, "*openblas*"))
+        for path in paths:
+            try:
+                lib = ctypes.CDLL(path)
+            except OSError:
+                continue
+            for pre in ("scipy_openblas_", "openblas_"):
+                for suf in ("64_", ""):
+                    try:
+                        get = getattr(lib, f"{pre}get_num_threads{suf}")
+                        put = getattr(lib, f"{pre}set_num_threads{suf}")
+                    except AttributeError:
+                        continue
+                    get.restype = ctypes.c_int; get.argtypes = []
+                    put.restype = None; put.argtypes = [ctypes.c_int]
+                    _BLAS_THREADS = (lambda: int(get()), lambda n: put(int(n)))
+                    return _BLAS_THREADS
+    except Exception:  # noqa: BLE001 — no switch just means one thread
+        _BLAS_THREADS = None
+    return _BLAS_THREADS
+
+
+def _perm_workers(workers, nperm):
+    """Threads for the permutations: as asked, else one per core up to 16
+    (OpenBLAS in numpy's wheels is built for at most 24 and warns past it)."""
+    if workers is None:
+        import os
+        workers = min(os.cpu_count() or 1, 16)
+    return max(1, min(int(workers), int(nperm)))
+
+
 def fdr_bh(pvals, alpha):
     """Benjamini-Hochberg FDR: returns a boolean mask of which p-values pass."""
     p = np.asarray(pvals)
@@ -99,12 +156,10 @@ LNM_LABEL_ATLASES = {
 
 
 def atlas_dir_path():
-    """Absolute path to the installed atlas root (deps.ATLAS_DIR).
-
-    `deps` is imported lazily: it pulls in FastAPI, which a compute worker has
-    no other reason to load."""
-    import deps
-    return Path(deps.ATLAS_DIR)
+    """Absolute path to the installed atlas root (deps.ATLAS_DIR, or the
+    atlas_dir a worker was given: see atlas_registry.set_atlas_dir)."""
+    import atlas_registry
+    return atlas_registry.atlas_dir()
 
 
 def mni152_brain_mask_path():
@@ -220,26 +275,33 @@ class Connectome:
         var_seed = np.einsum("nc,c->n", wS, w)
         denom = np.sqrt(np.clip(var_seed[:, None] * self._var_node, 1e-12, None))
         zc = np.arctanh(np.clip(wS / denom, -0.999999, 0.999999))
-        mean_z = zc.mean(0); Cz = np.cov(zc, rowvar=False)
+        # np.cov returns float64, which would turn A into a float64 copy on
+        # every call (each permutation): kept float32, specificity is 3x faster
+        # with the same significant voxels (tests/test_overlap_fast_paths.py).
+        mean_z = zc.mean(0); Cz = np.cov(zc, rowvar=False).astype(np.float32)
         z_map = self.A @ mean_z                              # group-average Fisher-z
-        var_map = ((self.A @ Cz) * self.A).sum(1)
+        var_map = np.einsum("vd,vd->v", self.A @ Cz, self.A)
         t_map = z_map / (np.sqrt(var_map / self.N) + 1e-12)  # one-sample t
         return t_map, z_map
 
-    def _adjust(self, stat):
+    def _degree_residual(self, stat):
         deg = self._degree
-        r_before = float(np.corrcoef(stat, deg)[0, 1])
         Xd = np.column_stack([np.ones_like(deg),
                               (deg - deg.mean()) / (deg.std() + 1e-12)])
         beta, *_ = np.linalg.lstsq(Xd, stat, rcond=None)
-        corr = stat - Xd @ beta
-        r_after = float(np.corrcoef(corr, deg)[0, 1])
+        return stat - Xd @ beta
+
+    def _adjust(self, stat):
+        corr = self._degree_residual(stat)
+        r_before = float(np.corrcoef(stat, self._degree)[0, 1])
+        r_after = float(np.corrcoef(corr, self._degree)[0, 1])
         return corr, r_before, r_after
 
     def metric_from_w(self, w, degree_adjust, metric):
+        # Permutations need only the adjusted map, not _adjust's correlations.
         t_map, z_map = self._maps_from_w(w)
         base = z_map if metric == "z" else t_map
-        return self._adjust(base)[0] if degree_adjust else base
+        return self._degree_residual(base) if degree_adjust else base
 
     def stat_for_indices(self, les_idx, degree_adjust, metric):
         w = self.A[les_idx].mean(0)
@@ -259,7 +321,8 @@ class Connectome:
         return m
 
     def specificity(self, real_stat, vvox, degree_adjust, metric, tc, nperm,
-                    pool_idx, alpha, use_fdr, rng, chunk=8, progress_cb=None):
+                    pool_idx, alpha, use_fdr, rng, chunk=8, progress_cb=None,
+                    workers=None):
         """Randomized-lesion permutation null. Volume-matched random lesions are
         drawn from pool_idx and their (optionally degree-adjusted) metric map is
         computed; the observed map is z-scored against this null, and voxels are
@@ -274,19 +337,61 @@ class Connectome:
         percentage. Purely a reporting hook: it does NOT touch the RNG draw
         order or the null accumulation, so results stay byte-identical whether
         or not it is supplied.
+
+        `workers` — threads for the permutations (default: one per core, up
+        to 16). Every random lesion is drawn first, on this thread and in
+        order, so the RNG sequence is the one the sequential loop used. While
+        the threads run, OpenBLAS is held to one thread (see _blas_threads);
+        without that switch the permutations run on this thread alone. The
+        null matches the sequential one to float rounding (same significant
+        voxels; z within ~1e-6 on the real bundle): only the BLAS thread
+        count, not the permutation threads, changes the last digits.
         """
         V = self.A.shape[0]
         null = np.empty((nperm, V), np.float32)
-        for start in range(0, nperm, chunk):
-            end = min(start + chunk, nperm)
-            for i in range(start, end):
-                m = self.random_lesion(vvox, pool_idx, rng)
-                null[i] = self.metric_from_w(self.A[m].mean(0), degree_adjust, metric)
+        workers = _perm_workers(workers, nperm)
+        blas = _blas_threads() if workers > 1 else None
+
+        def report(done):
             if progress_cb is not None:
                 try:
-                    progress_cb(end, nperm)
+                    progress_cb(done, nperm)
                 except Exception:  # noqa: BLE001 — reporting must never break compute
                     pass
+
+        if blas is None:
+            for start in range(0, nperm, chunk):
+                end = min(start + chunk, nperm)
+                for i in range(start, end):
+                    m = self.random_lesion(vvox, pool_idx, rng)
+                    null[i] = self.metric_from_w(self.A[m].mean(0), degree_adjust, metric)
+                report(end)
+        else:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            ws = [self.A[self.random_lesion(vvox, pool_idx, rng)].mean(0)
+                  for _ in range(nperm)]
+
+            def one(i):
+                null[i] = self.metric_from_w(ws[i], degree_adjust, metric)
+
+            get, put = blas
+            before = get()
+            put(1)
+            try:
+                with ThreadPoolExecutor(workers) as pool:
+                    futures = [pool.submit(one, i) for i in range(nperm)]
+                    try:
+                        done = 0
+                        for f in as_completed(futures):
+                            f.result()
+                            done += 1
+                            if done % chunk == 0 or done == nperm:
+                                report(done)
+                    finally:
+                        for f in futures:
+                            f.cancel()
+            finally:
+                put(before)
         mean = null.mean(0); std = null.std(0) + 1e-12
         zmap = (real_stat - mean) / std
         p_pos = (1 + (null >= real_stat).sum(0)) / (nperm + 1)

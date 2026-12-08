@@ -49,4 +49,4 @@ async def longitudinal_register(
         raise
     except Exception as e:  # noqa: BLE001
         _cleanup()
-        raise HTTPException(status_code=500, detail=f"Registration failed: {e}")
+        raise server_error("Registration", e)

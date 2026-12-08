@@ -71,7 +71,7 @@ async def tract_subsample(
         raise
     except Exception as e:  # noqa: BLE001
         _cleanup()
-        raise HTTPException(status_code=500, detail=f"Subsampling failed: {e}")
+        raise server_error("Tract subsampling", e)
 @router.get("/tracts/dissect/available")
 def tract_dissect_available():
     """Report whether dipy is installed and the global tract file is present.
@@ -189,7 +189,7 @@ async def tract_dissect(
         if completed.returncode != 0:
             err = completed.stderr.decode(errors="replace")[-1000:]
             _cleanup()
-            raise HTTPException(status_code=500, detail=f"Dissection worker failed: {err}")
+            raise server_error("Tract dissection", err)
 
         info = json.loads(completed.stdout.decode())
 
@@ -200,7 +200,7 @@ async def tract_dissect(
         raise
     except Exception as e:
         _cleanup()
-        raise HTTPException(status_code=500, detail=f"Dissection failed: {e}")
+        raise server_error("Tract dissection", e)
 @router.post("/tracts/dissect/between")
 async def tract_dissect_between(
     file_a: UploadFile = File(...),
@@ -299,7 +299,7 @@ async def tract_dissect_between(
         raise
     except Exception as e:
         _cleanup()
-        raise HTTPException(status_code=500, detail=f"Between-dissection failed: {e}")
+        raise server_error("Between-lesion dissection", e)
 # ── Pollable job variants (progress bar) ─────────────────────────────────────
 # Same compute as /tracts/dissect and /tracts/dissect/between, but run as a
 # background job whose worker streams staged progress into status.json. The

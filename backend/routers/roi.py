@@ -74,7 +74,7 @@ async def roi_sphere(
     try:
         saved_path, n_vox = await run_in_threadpool(_build)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"ROI creation failed: {e}")
+        raise server_error("ROI creation", e)
 
     if saved_path is None or n_vox == 0:
         raise HTTPException(status_code=422,

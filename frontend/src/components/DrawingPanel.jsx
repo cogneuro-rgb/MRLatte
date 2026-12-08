@@ -497,7 +497,12 @@ export const DrawingPanel = ({
       if (!file) { toast.warning("Drawing is empty"); return; }
       if (!(await requestQcConfirmation(file, "Save anyway"))) return;
       const id = await onSaveDrawing?.(file, name);
-      if (!id) { toast.error("Save failed"); return; }
+      if (!id) {
+        toast.error("Couldn't save the drawing", {
+          description: "The viewer couldn't open it as a layer. Your drawing is still here; try Save again.",
+        });
+        return;
+      }
       viewerRef.current?.drawClear?.(); // clear scratch for the next object
       setSaveName("");
       toast.success("Saved to layer list", { description: name });

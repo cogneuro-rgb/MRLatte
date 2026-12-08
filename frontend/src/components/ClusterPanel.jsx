@@ -51,7 +51,7 @@ export const ClusterPanel = ({ viewerRef, activationLayers, atlasOptions = [], a
     const id = shownLayerId;
     if (!id) return toast.error("No activation map selected");
     const vol = nv.volumes.find((v) => v?.name === id);
-    if (!vol) return toast.error("Layer not loaded");
+    if (!vol) return toast.error("That map isn't in the viewer yet. Wait for it to load and try again.");
     setBusy(true);
     setTimeout(() => {
       // Convert physical-unit threshold to whatever scale vol.img uses.

@@ -3,6 +3,7 @@
 // NIfTI is returned as a File and fed into the existing volume loaders.
 
 import { apiBase } from "@/lib/apiBase";
+import { apiFetch, ensureOk, errorText } from "@/lib/http";
 
 /**
  * Convert a DICOM folder (or .zip) via the backend. dcm2niix may emit multiple
@@ -31,11 +32,10 @@ export async function convertDicom(fileList, onUploadProgress, onUploadDone) {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(xhr.response);
       } else {
-        const detail = xhr.response?.detail || `HTTP ${xhr.status}`;
-        reject(new Error(detail));
+        reject(new Error(errorText(xhr.response?.detail, xhr.status)));
       }
     };
-    xhr.onerror = () => reject(new Error("Network error during DICOM upload"));
+    xhr.onerror = () => reject(new Error("The DICOM upload was interrupted. Check that MRLatte is still running and try again."));
     xhr.send(fd);
   });
 }
@@ -54,14 +54,8 @@ export function dicomSeriesDownloadUrl(jobId, seriesId) {
  * doesn't say its size.
  */
 export async function fetchDicomSeriesFile(jobId, seriesId, onProgress) {
-  const r = await fetch(dicomSeriesDownloadUrl(jobId, seriesId));
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try {
-      detail = (await r.json()).detail || detail;
-    } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(dicomSeriesDownloadUrl(jobId, seriesId));
+  await ensureOk(r);
   let blob;
   if (onProgress && r.body?.getReader) {
     const total = Number(r.headers.get("content-length")) || null;

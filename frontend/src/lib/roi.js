@@ -3,6 +3,7 @@
 // downloadable NIfTI mask that can also be loaded as a viewer overlay.
 
 import { apiBase } from "@/lib/apiBase";
+import { apiFetch, ensureOk } from "@/lib/http";
 
 /**
  * Create a spherical ROI on the MNI152 grid.
@@ -22,12 +23,8 @@ export async function createSphereROI({ x, y, z, radius, label = "roi" }) {
   fd.append("z", String(z));
   fd.append("radius", String(radius));
   fd.append("label", label);
-  const r = await fetch(`${apiBase}/api/roi/sphere`, { method: "POST", body: fd });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/roi/sphere`, { method: "POST", body: fd });
+  await ensureOk(r);
   return await r.json();
 }
 

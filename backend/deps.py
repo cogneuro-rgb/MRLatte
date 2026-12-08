@@ -353,6 +353,21 @@ LESION_JOBS_DIR = Path(os.environ.get(
 _UUID4_RE = _re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$')
 
 
+def server_error(what: str, cause) -> HTTPException:
+    """A 500 for a failure nobody expected, worded for the person using the
+    app: what failed, the cause's last line (a worker's stderr is a whole
+    traceback), and what to do. The full cause goes to the log."""
+    text = str(cause or "").strip()
+    logger.error("%s failed: %s", what, text)
+    last = text.splitlines()[-1].strip() if text else ""
+    if len(last) > 160:
+        last = last[:157] + "…"
+    reason = f" ({last})" if last else ""
+    return HTTPException(
+        status_code=500,
+        detail=f"{what} failed{reason}. Try again; if it keeps happening, restart MRLatte.")
+
+
 def save_upload_nifti(upload_file, workdir, stem=None, fallback="lesion"):
     """Save an uploaded NIfTI into *workdir*, choosing the .nii vs .nii.gz
     extension from the file's ACTUAL first two bytes (0x1f 0x8b == gzip magic)
@@ -711,7 +726,7 @@ def _summary_set_status(job_dir: Path, **fields):
 # Task alone does not stop the underlying OS process — the actual stop
 # mechanism is terminate()ing the live subprocess.Popen, tracked here per job.
 _SUMMARY_TASKS: dict = {}       # job_id -> asyncio.Task (for summary_run's caller)
-_SUMMARY_PROCS: dict = {}       # job_id -> Popen (only set while a worker subprocess is live)
+_SUMMARY_PROCS: dict = {}       # job_id -> {Popen} (the job's live worker subprocesses)
 _SUMMARY_CANCEL_FLAGS: set = set()
 
 
@@ -726,14 +741,15 @@ def request_summary_cancel(job_id: str) -> bool:
     task = _SUMMARY_TASKS.get(job_id)
     if task and not task.done():
         task.cancel()
-    proc = _SUMMARY_PROCS.get(job_id)
-    if proc and proc.poll() is None:
-        try:
-            proc.terminate()
-        except Exception:  # noqa: BLE001
-            pass
-        return True
-    return False
+    signalled = False
+    for proc in list(_SUMMARY_PROCS.get(job_id, ())):
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+            except Exception:  # noqa: BLE001
+                pass
+            signalled = True
+    return signalled
 
 
 def _is_summary_cancelled(job_id: str) -> bool:
@@ -815,7 +831,7 @@ def _run_worker_json(script: Path, config: dict, workdir: Path, timeout: int, jo
                 proc.kill()
                 proc.communicate()
                 raise SummaryCancelled()
-            _SUMMARY_PROCS[job_id] = proc
+            _SUMMARY_PROCS.setdefault(job_id, set()).add(proc)
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -824,7 +840,11 @@ def _run_worker_json(script: Path, config: dict, workdir: Path, timeout: int, jo
             raise
         finally:
             if job_id:
-                _SUMMARY_PROCS.pop(job_id, None)
+                live = _SUMMARY_PROCS.get(job_id)
+                if live is not None:
+                    live.discard(proc)
+                    if not live:
+                        _SUMMARY_PROCS.pop(job_id, None)
     if proc.returncode != 0:
         if job_id and _is_summary_cancelled(job_id):
             raise SummaryCancelled()
@@ -967,7 +987,8 @@ async def _run_summary_job(job_id: str, lesion_path: Path, payload: dict):
     # and mirror it into the summary's status.json, rescaled into that stage's
     # band of the overall bar. The band widths are proportional to measured stage
     # cost on the real bundle (dissection ~2min, LNM ~3min, render ~30s).
-    async def run_stage(script, cfg, wdir, timeout, stage, lo, hi, fallback_msg):
+    async def run_stage(script, cfg, wdir, timeout, stage, lo, hi, fallback_msg,
+                        report=None):
         sub_status = wdir / "sub_status.json"
         task = asyncio.ensure_future(run_in_threadpool(
             _run_worker_json, script, {**cfg, "status_path": str(sub_status)},
@@ -982,8 +1003,11 @@ async def _run_summary_job(job_id: str, lesion_path: Path, payload: dict):
                 except Exception:  # noqa: BLE001 — file may be mid-write or absent
                     continue
                 frac = min(1.0, max(0.0, float(sub.get("progress") or 0.0)))
-                status(stage, sub.get("message") or fallback_msg,
-                       round(lo + (hi - lo) * frac, 4))
+                if report:
+                    report(frac, sub.get("message") or fallback_msg)
+                else:
+                    status(stage, sub.get("message") or fallback_msg,
+                           round(lo + (hi - lo) * frac, 4))
         finally:
             if not task.done():
                 task.cancel()
@@ -1006,78 +1030,111 @@ async def _run_summary_job(job_id: str, lesion_path: Path, payload: dict):
 
         check_cancelled()
 
-        # ── Tract dissection ────────────────────────────────────────────────
+        # ── Tract dissection and lesion network mapping, side by side ───────
+        # Neither reads the other's result and each is its own worker process,
+        # so they run at the same time (17.7 s -> 11.5 s for both, S35 and the
+        # d100 bundle). They share the 0.06-0.85 band of the bar equally.
+        async def dissect_stage(report):
+            result_id = str(uuid.uuid4())
+            wdir = Path(tempfile.mkdtemp(prefix="nv_sum_dissect_"))
+            try:
+                cfg = {
+                    "lesion_path": str(lesion_path),
+                    "result_id": result_id,
+                    "global_tract_file": str(GLOBAL_TRACT_FILE),
+                    "tract_results_dir": str(TRACT_RESULTS_DIR),
+                    "atlas_dir": str(ATLAS_DIR),
+                    "atlas_specs": _atlas_specs_for("hcp1065"),
+                }
+                info = await run_stage(WORKER_SCRIPT, cfg, wdir, 600,
+                                       "dissect", 0.0, 1.0,
+                                       "Running tract dissection…", report)
+                if "error" not in info:
+                    return {
+                        "result_dir": str(TRACT_RESULTS_DIR / result_id),
+                        "info": info,
+                    }
+            except SummaryCancelled:
+                raise
+            except Exception as e:  # noqa: BLE001 — best-effort stage
+                logger.warning("summary dissection failed: %s", e)
+            finally:
+                shutil.rmtree(wdir, ignore_errors=True)
+            return None
+
+        async def lnm_stage(report):
+            result_id = str(uuid.uuid4())
+            wdir = Path(tempfile.mkdtemp(prefix="nv_sum_lnm_"))
+            try:
+                cfg = {
+                    "lesion_path": str(lesion_path),
+                    "result_id": result_id,
+                    "bundle_path": str(LNM_BUNDLE),
+                    "lnm_results_dir": str(LNM_RESULTS_DIR),
+                    "atlas_dir": str(ATLAS_DIR),
+                    "metric": "t",
+                    "threshold": 11.0,
+                    "degree_adjust": True,
+                    "run_specificity": True,
+                    "nperm": 100,
+                    "make_html": True,
+                }
+                info = await run_stage(LNM_WORKER_SCRIPT, cfg, wdir, 900,
+                                       "lnm", 0.0, 1.0,
+                                       "Running lesion network mapping…", report)
+                if "error" not in info:
+                    return {
+                        "result_dir": str(LNM_RESULTS_DIR / result_id),
+                        "info": info,
+                    }
+            except SummaryCancelled:
+                raise
+            except Exception as e:  # noqa: BLE001
+                logger.warning("summary LNM failed: %s", e)
+            finally:
+                shutil.rmtree(wdir, ignore_errors=True)
+            return None
+
+        runs = {}
         if stages.get("dissect", True):
             if not GLOBAL_TRACT_FILE.exists():
-                status("dissect", "Skipping dissection (tract file not configured).", 0.45)
+                status("dissect", "Skipping dissection (tract file not configured).", 0.06)
             elif not dipy_installed():
-                status("dissect", "Skipping dissection (the tract-dissection module is not installed).", 0.45)
+                status("dissect", "Skipping dissection (the tract-dissection module is not installed).", 0.06)
             else:
-                status("dissect", "Running tract dissection…", 0.06)
-                result_id = str(uuid.uuid4())
-                wdir = Path(tempfile.mkdtemp(prefix="nv_sum_dissect_"))
-                try:
-                    cfg = {
-                        "lesion_path": str(lesion_path),
-                        "result_id": result_id,
-                        "global_tract_file": str(GLOBAL_TRACT_FILE),
-                        "tract_results_dir": str(TRACT_RESULTS_DIR),
-                        "atlas_dir": str(ATLAS_DIR),
-                        "atlas_specs": _atlas_specs_for("hcp1065"),
-                    }
-                    info = await run_stage(WORKER_SCRIPT, cfg, wdir, 600,
-                                           "dissect", 0.06, 0.45,
-                                           "Running tract dissection…")
-                    if "error" not in info:
-                        dissect_ref = {
-                            "result_dir": str(TRACT_RESULTS_DIR / result_id),
-                            "info": info,
-                        }
-                except SummaryCancelled:
-                    raise
-                except Exception as e:  # noqa: BLE001 — best-effort stage
-                    logger.warning("summary dissection failed: %s", e)
-                finally:
-                    shutil.rmtree(wdir, ignore_errors=True)
-
-        check_cancelled()
-
-        # ── Lesion network mapping ──────────────────────────────────────────
+                runs["dissect"] = (dissect_stage, "Running tract dissection…")
         if stages.get("lnm", True):
             if not LNM_BUNDLE.exists():
-                status("lnm", "Skipping LNM (connectome bundle not configured).", 0.85)
+                status("lnm", "Skipping LNM (connectome bundle not configured).", 0.06)
             else:
-                status("lnm", "Running lesion network mapping…", 0.45)
-                result_id = str(uuid.uuid4())
-                wdir = Path(tempfile.mkdtemp(prefix="nv_sum_lnm_"))
-                try:
-                    cfg = {
-                        "lesion_path": str(lesion_path),
-                        "result_id": result_id,
-                        "bundle_path": str(LNM_BUNDLE),
-                        "lnm_results_dir": str(LNM_RESULTS_DIR),
-                        "atlas_dir": str(ATLAS_DIR),
-                        "metric": "t",
-                        "threshold": 11.0,
-                        "degree_adjust": True,
-                        "run_specificity": True,
-                        "nperm": 100,
-                        "make_html": True,
-                    }
-                    info = await run_stage(LNM_WORKER_SCRIPT, cfg, wdir, 900,
-                                           "lnm", 0.45, 0.85,
-                                           "Running lesion network mapping…")
-                    if "error" not in info:
-                        lnm_ref = {
-                            "result_dir": str(LNM_RESULTS_DIR / result_id),
-                            "info": info,
-                        }
-                except SummaryCancelled:
-                    raise
-                except Exception as e:  # noqa: BLE001
-                    logger.warning("summary LNM failed: %s", e)
-                finally:
-                    shutil.rmtree(wdir, ignore_errors=True)
+                runs["lnm"] = (lnm_stage, "Running lesion network mapping…")
+
+        progress = {key: (0.0, msg) for key, (_, msg) in runs.items()}
+
+        def reporter(key):
+            def report(frac, message):
+                progress[key] = (frac, message)
+                done = sum(f for f, _ in progress.values()) / len(progress)
+                text = " · ".join(m for f, m in progress.values() if f < 1.0) or message
+                status(key, text, round(0.06 + 0.79 * done, 4))
+            return report
+
+        if runs:
+            status(next(iter(runs)), " · ".join(m for _, m in progress.values()), 0.06)
+            tasks = {key: asyncio.ensure_future(fn(reporter(key)))
+                     for key, (fn, _) in runs.items()}
+            try:
+                await asyncio.gather(*tasks.values())
+            finally:
+                pending = [t for t in tasks.values() if not t.done()]
+                for t in pending:
+                    t.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+            if "dissect" in tasks:
+                dissect_ref = tasks["dissect"].result()
+            if "lnm" in tasks:
+                lnm_ref = tasks["lnm"].result()
 
         check_cancelled()
 

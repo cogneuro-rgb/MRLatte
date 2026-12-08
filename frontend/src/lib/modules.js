@@ -11,6 +11,7 @@
 // safe to probe.
 
 import { apiBase } from "@/lib/apiBase";
+import { errorText, OFFLINE_MESSAGE } from "@/lib/http";
 
 /**
  * @returns {Promise<{
@@ -211,7 +212,7 @@ async function apiRequest(path, { method = "GET", body, headers } = {}) {
       ok: false,
       status: r.status,
       missing: r.status === 404 || r.status === 405 || r.status === 501,
-      error: text || `HTTP ${r.status}`,
+      error: text || errorText(null, r.status),
       data,
     };
   }
@@ -363,7 +364,7 @@ export function sideloadModule(id, file, { onProgress, signal } = {}) {
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress?.(e.loaded, e.total);
     };
-    xhr.onerror = () => resolve({ ok: false, unreachable: true, error: "upload failed — backend unreachable" });
+    xhr.onerror = () => resolve({ ok: false, unreachable: true, error: OFFLINE_MESSAGE });
     xhr.onabort = () => resolve({ ok: false, aborted: true, error: "upload cancelled" });
     xhr.onload = () => {
       let data = null;
@@ -377,7 +378,7 @@ export function sideloadModule(id, file, { onProgress, signal } = {}) {
         ok: false,
         status: xhr.status,
         missing: xhr.status === 404 || xhr.status === 405 || xhr.status === 501,
-        error: typeof detail === "string" && detail ? detail : `HTTP ${xhr.status}`,
+        error: errorText(detail, xhr.status),
         data,
       });
     };

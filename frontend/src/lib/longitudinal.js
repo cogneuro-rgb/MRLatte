@@ -2,6 +2,7 @@
 // backend returns a signed difference NIfTI plus change metrics in headers.
 
 import { apiBase } from "@/lib/apiBase";
+import { apiFetch, ensureOk } from "@/lib/http";
 
 // "ok" | "module-missing" (backend up, SimpleITK not installed — the standard
 // build installs it on demand as the longitudinal-simpleitk module) |
@@ -26,17 +27,11 @@ export async function registerLongitudinal(baselineFile, followupFile) {
   const fd = new FormData();
   fd.append("baseline", baselineFile, baselineFile.name);
   fd.append("followup", followupFile, followupFile.name);
-  const r = await fetch(`${apiBase}/api/longitudinal/register`, {
+  const r = await apiFetch(`${apiBase}/api/longitudinal/register`, {
     method: "POST",
     body: fd,
   });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try {
-      detail = (await r.json()).detail || detail;
-    } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  await ensureOk(r);
   const metrics = {
     registrationMetric: r.headers.get("X-Registration-Metric"),
     sameGrid: r.headers.get("X-Same-Grid"),

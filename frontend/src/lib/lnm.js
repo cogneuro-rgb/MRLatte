@@ -4,6 +4,7 @@
 // atlas-labelled networks (Harvard-Oxford + Yeo-7).
 
 import { apiBase } from "@/lib/apiBase";
+import { apiFetch, ensureOk } from "@/lib/http";
 
 export async function lnmAvailable() {
   try {
@@ -58,12 +59,8 @@ export async function lnmCompute(lesionFile, {
   fd.append("alpha", String(alpha));
   fd.append("fdr", String(!!fdr));
   fd.append("make_html", String(!!makeHtml));
-  const r = await fetch(`${apiBase}/api/lnm/compute`, { method: "POST", body: fd });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/lnm/compute`, { method: "POST", body: fd });
+  await ensureOk(r);
   return r.json();
 }
 
@@ -102,34 +99,22 @@ export async function startLnm(lesionFile, {
   fd.append("alpha", String(alpha));
   fd.append("fdr", String(!!fdr));
   fd.append("make_html", String(!!makeHtml));
-  const r = await fetch(`${apiBase}/api/lnm/start`, { method: "POST", body: fd });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/lnm/start`, { method: "POST", body: fd });
+  await ensureOk(r);
   return r.json();
 }
 
 /** Poll an LNM job. Returns { stage, message, progress, done, error, result? }. */
 export async function lnmStatus(jobId) {
-  const r = await fetch(`${apiBase}/api/lnm/status/${jobId}`);
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/lnm/status/${jobId}`);
+  await ensureOk(r);
   return r.json();
 }
 
 /** Cancel a running LNM job (kills the worker). Safe after done. */
 export async function cancelLnm(jobId) {
-  const r = await fetch(`${apiBase}/api/lnm/cancel/${jobId}`, { method: "POST" });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/lnm/cancel/${jobId}`, { method: "POST" });
+  await ensureOk(r);
   return r.json();
 }
 

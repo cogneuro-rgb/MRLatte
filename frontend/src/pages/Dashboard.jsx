@@ -137,6 +137,7 @@ import { ModuleGate } from "@/components/ModuleGate";
 import { ModuleStore } from "@/components/ModuleStore";
 const AtlasManager = lazyWithRetry(() => import("@/components/AtlasManager"));
 import { useModules } from "@/hooks/use-modules";
+import { ensureOk } from "@/lib/http";
 
 // `label` is the full name (tooltip); `short` is the toolbar text, `tiny` what
 // it shortens to in a narrow viewer (none = icon only).
@@ -1237,7 +1238,7 @@ export default function Dashboard() {
     try {
       const res = await regionMask(cfg.id, values, label);
       const r = await fetch(res.url);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      await ensureOk(r);
       const blob = await r.blob();
       const file = new File([blob], res.filename, { type: "application/gzip" });
       await addUserFile(file, "roi");
@@ -1666,7 +1667,7 @@ export default function Dashboard() {
         return vol;
       }
       if (silent) failedRetinotopyRef.current.add(layerId);
-      else toast.error(`Could not load ${cfg.name}`);
+      else toast.error(`Couldn't load ${cfg.name}`, { description: "Check it's still installed (Atlases → Manage), then try again." });
       return null;
     })();
     retinoLoadingRef.current.set(layerId, load);
@@ -4356,6 +4357,7 @@ export default function Dashboard() {
             <aside aria-label="Layer settings"
               className={`group/insp ${floating || docked ? "flex h-full min-h-0 w-full flex-col"
                 : "flex w-[320px] flex-shrink-0 flex-col border-l border-border bg-panel"}`}
+              data-home={floating || docked ? undefined : ""}
               data-testid="inspector">
               {!floating && (
                 <div className="flex h-11 flex-shrink-0 items-center gap-1 border-b border-border pl-3.5 pr-2">

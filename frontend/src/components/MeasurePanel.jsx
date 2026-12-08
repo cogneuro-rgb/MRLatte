@@ -169,27 +169,27 @@ export const MeasurePanel = ({
 
   const computeDiameter = () => {
     const id = selLesion || lesionLayers[0]?.id;
-    if (!id) return toast.error("No lesion layer");
+    if (!id) return toast.error("Add or draw a lesion first");
     const v = viewerRef.current?.getVolume?.(id);
-    if (!v?.img) return toast.error("Lesion volume unavailable");
+    if (!v?.img) return toast.error("That lesion hasn't finished loading. Wait a moment and try again.");
     const r = lesionMaxDiameter(v);
-    if (!r) return toast.error("Could not measure");
+    if (!r) return toast.error("This layer has no usable voxel grid, so it can't be measured");
     setDiam(r);
   };
   const computeVolume = () => {
     const id = selLesion || lesionLayers[0]?.id;
-    if (!id) return toast.error("No lesion layer");
+    if (!id) return toast.error("Add or draw a lesion first");
     const v = viewerRef.current?.getVolume?.(id);
-    if (!v?.img) return toast.error("Lesion volume unavailable");
+    if (!v?.img) return toast.error("That lesion hasn't finished loading. Wait a moment and try again.");
     const r = lesionVolume(v);
-    if (!r) return toast.error("Could not estimate volume");
+    if (!r) return toast.error("This layer has no usable voxel grid, so its volume can't be estimated");
     setVol(r);
   };
   const computeDrawingVolume = () => {
     const v = viewerRef.current?.getDrawingAsVolume?.();
     if (!v?.img) return toast.error("Nothing drawn yet");
     const r = lesionVolume(v);
-    if (!r) return toast.error("Could not estimate volume");
+    if (!r) return toast.error("This layer has no usable voxel grid, so its volume can't be estimated");
     setVol(r);
   };
 
@@ -210,7 +210,7 @@ export const MeasurePanel = ({
     const intVol = intensitySrc === "__base__"
       ? viewerRef.current?.getBaseVolume?.()
       : viewerRef.current?.getVolume?.(intensitySrc);
-    if (!intVol?.img) return toast.error("Intensity volume unavailable");
+    if (!intVol?.img) return toast.error("That intensity layer hasn't finished loading. Wait a moment and try again.");
     const r = maskIntensityStats(maskVol, intVol);
     if (!r) return toast.error("No overlapping voxels found");
     setRoiStats(r);
@@ -445,13 +445,13 @@ export const MeasurePanel = ({
         </div>
         <div className="space-y-1">
           <div className="cap text-subtle">mask</div>
-          <select value={maskSrc} onChange={(e) => setMaskSrc(e.target.value)} className={selectCls} data-testid="roi-stats-mask">
+          <select value={maskSrc} onChange={(e) => setMaskSrc(e.target.value)} className={selectCls} aria-label="Mask" data-testid="roi-stats-mask">
             {maskOptions.map((o) => (<option key={o.id} value={o.id}>{o.name}</option>))}
           </select>
         </div>
         <div className="space-y-1">
           <div className="cap text-subtle">intensity source</div>
-          <select value={intensitySrc} onChange={(e) => setIntensitySrc(e.target.value)} className={selectCls} data-testid="roi-stats-intensity">
+          <select value={intensitySrc} onChange={(e) => setIntensitySrc(e.target.value)} className={selectCls} aria-label="Intensity source" data-testid="roi-stats-intensity">
             {intensityOptions.map((o) => (<option key={o.id} value={o.id}>{o.name}</option>))}
           </select>
         </div>

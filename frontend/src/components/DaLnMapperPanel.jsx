@@ -23,6 +23,7 @@ import { useJobPoll } from "@/hooks/useJobPoll";
 import { buildStageSteps } from "@/lib/jobStages";
 import { toast } from "sonner";
 import { stripNiftiExt, truncateName } from "@/lib/nameUtils";
+import { ensureOk } from "@/lib/http";
 
 const FILE_LABELS = {
   spec_net: "specificity net",
@@ -319,12 +320,17 @@ export const DaLnMapperPanel = ({
     setSavingActivation(true);
     try {
       const resp = await fetch(lnmResultUrl(relPath));
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      await ensureOk(resp);
       const blob = await resp.blob();
       const name = activationSaveName.trim() || deriveDefaultActivationName();
       const file = new File([blob], `${name}.nii.gz`, { type: "application/gzip" });
       const id = await onSaveActivation(file, name);
-      if (!id) { toast.error("Save failed"); return; }
+      if (!id) {
+        toast.error("Couldn't save the network map", {
+          description: "The viewer couldn't open the saved map. Try Save again; if it keeps failing, run the mapping again.",
+        });
+        return;
+      }
       if (overlayLoaded) {
         try { viewerRef.current?.removeVolume?.(overlayIdRef.current); } catch (_e) { /* best-effort */ }
         setOverlayLoaded(false);
@@ -332,7 +338,7 @@ export const DaLnMapperPanel = ({
       setActivationSaved(true);
       toast.success("Saved to Activation maps", { description: name });
     } catch (e) {
-      toast.error("Save failed", { description: e?.message });
+      toast.error("Couldn't save the network map", { description: e?.message });
     } finally {
       setSavingActivation(false);
     }
@@ -486,6 +492,7 @@ export const DaLnMapperPanel = ({
               value={metric}
               onChange={(e) => setMetric(e.target.value)}
               className="w-28 bg-panel border border-border text-[12px] text-foreground px-2 py-1"
+              aria-label="Metric"
               data-testid="lnm-metric"
             >
               <option value="t">one-sample t</option>

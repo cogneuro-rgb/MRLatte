@@ -62,14 +62,26 @@ class AtlasError(ValueError):
 # Paths
 # --------------------------------------------------------------------------- #
 
+# Set by a compute worker to the atlas_dir its parent passed in, so it never
+# imports deps at all (FastAPI and the app config: ~0.7 s per LNM job).
+_atlas_dir_override: Path | None = None
+
+
+def set_atlas_dir(path) -> None:
+    global _atlas_dir_override
+    _atlas_dir_override = Path(path) if path else None
+
+
 def atlas_dir() -> Path:
     """Absolute path to the atlas root, resolved fresh on every call.
 
     `deps.ATLAS_DIR` is bound at import, so a module-level copy here would go
-    stale whenever a test or the launcher repoints deps.MODULE_ROOT. Same lazy
-    `import deps` trick as lnm_backend.atlas_dir_path(), for the same reason:
-    deps pulls in FastAPI, which a compute worker has no reason to load.
+    stale whenever a test or the launcher repoints deps.MODULE_ROOT. deps is
+    imported lazily: it pulls in FastAPI, which a compute worker has no reason
+    to load (a worker calls set_atlas_dir instead).
     """
+    if _atlas_dir_override is not None:
+        return _atlas_dir_override
     import deps
     return Path(deps.ATLAS_DIR)
 

@@ -13,9 +13,10 @@
 // the app shell as a NIfTI. /api/* returns real JSON 404s.
 
 import { apiBase } from "@/lib/apiBase";
+import { apiFetch, errorText } from "@/lib/http";
 
 async function call(path, options) {
-  const r = await fetch(`${apiBase}/api/atlases${path}`, options);
+  const r = await apiFetch(`${apiBase}/api/atlases${path}`, options);
   let body = null;
   try {
     body = await r.json();
@@ -23,8 +24,7 @@ async function call(path, options) {
     body = null;
   }
   if (!r.ok) {
-    const detail = body?.detail || body?.error || `HTTP ${r.status}`;
-    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+    throw new Error(errorText(body?.detail ?? body?.error, r.status));
   }
   return body;
 }

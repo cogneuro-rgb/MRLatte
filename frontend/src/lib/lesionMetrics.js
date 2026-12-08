@@ -6,6 +6,7 @@
 
 import { useEffect, useState } from "react";
 import { apiBase } from "@/lib/apiBase";
+import { errorText } from "@/lib/http";
 
 /** Carries the HTTP status so callers can tell 503 (engine unavailable) from
  * a 4xx caller error (bad/empty lesion, unknown atlas) from a 5xx environment
@@ -19,12 +20,9 @@ export class LesionMetricsHttpError extends Error {
 }
 
 async function readErrorDetail(r) {
-  let detail = `HTTP ${r.status}`;
-  try {
-    const body = await r.json();
-    detail = body?.detail || detail;
-  } catch { /* keep status */ }
-  return detail;
+  let detail;
+  try { detail = (await r.json())?.detail; } catch { /* not JSON: use the status */ }
+  return errorText(detail, r.status);
 }
 
 // --------------------------------------------------------------------------- #

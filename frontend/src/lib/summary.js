@@ -4,6 +4,7 @@
 // maps and data files). Mirrors lnm.js / tractDissection.js conventions.
 
 import { apiBase } from "@/lib/apiBase";
+import { apiFetch, ensureOk } from "@/lib/http";
 
 /**
  * Start a summary job.
@@ -21,12 +22,8 @@ export async function runSummary(lesionFile, payload = {}) {
   const fd = new FormData();
   fd.append("file", lesionFile, lesionFile.name);
   fd.append("payload", JSON.stringify(payload));
-  const r = await fetch(`${apiBase}/api/summary/run`, { method: "POST", body: fd });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/summary/run`, { method: "POST", body: fd });
+  await ensureOk(r);
   return r.json();
 }
 
@@ -36,23 +33,15 @@ export async function runSummary(lesionFile, payload = {}) {
  * done (returns { ok: true, already_done: true }).
  */
 export async function cancelSummary(jobId) {
-  const r = await fetch(`${apiBase}/api/summary/cancel/${jobId}`, { method: "POST" });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/summary/cancel/${jobId}`, { method: "POST" });
+  await ensureOk(r);
   return r.json();
 }
 
 /** Poll a job's status. Returns { stage, message, progress, done, error, files? }. */
 export async function summaryStatus(jobId) {
-  const r = await fetch(`${apiBase}/api/summary/status/${jobId}`);
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/summary/status/${jobId}`);
+  await ensureOk(r);
   return r.json();
 }
 
@@ -67,12 +56,8 @@ export function summaryResultUrl(relPath) {
  * bytes, group, default }] }.
  */
 export async function summaryArtifacts(jobId) {
-  const r = await fetch(`${apiBase}/api/summary/artifacts/${jobId}`);
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/summary/artifacts/${jobId}`);
+  await ensureOk(r);
   return r.json();
 }
 

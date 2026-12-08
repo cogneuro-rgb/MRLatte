@@ -108,6 +108,7 @@ function ModeSelect({ value, onChange, testId }) {
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className="w-full bg-panel border border-border text-[12px] text-foreground px-2 py-1.5"
+      aria-label="Which streamlines to keep"
       data-testid={testId}
     >
       <option value="through">Passes through this ROI</option>
@@ -129,6 +130,7 @@ function AtlasSelect({ value, onChange, testId }) {
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="w-full bg-panel border border-border text-[12px] text-foreground px-2 py-1.5"
+        aria-label="Region atlas"
         data-testid={testId}
       >
         {atlases.map((a) => (

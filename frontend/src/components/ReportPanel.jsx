@@ -354,7 +354,7 @@ export const ReportPanel = ({
   // ---- Quick report (atlas overlap / visual field only) ----
   const runQuick = async (reportName) => {
     const lesionVol = viewerRef.current?.getVolume?.(lesionId);
-    if (!lesionVol?.img) return toast.error("Lesion volume unavailable");
+    if (!lesionVol?.img) return toast.error("That lesion hasn't finished loading. Wait a moment and try again.");
     const myRequestId = ++requestIdRef.current;
     setQuickBusy(true);
     try {
@@ -404,7 +404,7 @@ export const ReportPanel = ({
   };
 
   const create = () => {
-    if (!lesionId) return toast.error("No lesion layer");
+    if (!lesionId) return toast.error("Add or draw a lesion first");
     setError(null);
     setResult(null);
     setReportHtml(null);

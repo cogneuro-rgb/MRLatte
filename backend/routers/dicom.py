@@ -135,7 +135,7 @@ async def convert_dicom(request: Request):
     except Exception as e:  # noqa: BLE001
         _cleanup_in()
         shutil.rmtree(out_dir, ignore_errors=True)
-        raise HTTPException(status_code=500, detail=f"Conversion failed: {e}")
+        raise server_error("DICOM conversion", e)
 @router.get("/convert/dicom/result/{job_id}/{series_id}")
 async def convert_dicom_result(job_id: str, series_id: str):
     """Stream a converted DICOM series (.nii.gz) chosen from the series list."""

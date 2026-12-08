@@ -68,7 +68,9 @@ export const OverlapPanel = ({ viewerRef, lesionLayers, atlasOptions, ensureAtla
       const failed = chosen.filter((a) => !loaded.some((l) => l.id === a.id));
       if (!loaded.length) {
         if (requestIdRef.current === myRequestId) setBusy(false);
-        return toast.error(chosen.length === 1 ? "Could not load that atlas" : "Could not load those atlases");
+        return toast.error(chosen.length === 1 ? "Couldn't load that atlas" : "Couldn't load those atlases", {
+          description: "Check it's still installed (Atlases → Manage), then try again.",
+        });
       }
       const shortName = (id) => {
         const a = atlasOptions.find((x) => x.id === id);

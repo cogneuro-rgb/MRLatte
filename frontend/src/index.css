@@ -318,7 +318,8 @@ code,
         border: 1px solid hsl(var(--border));
     }
     .seg > button {
-        min-height: 22px;
+        /* 24px: WCAG 2.2's minimum target size (2.5.8). */
+        min-height: 24px;
         padding: 0 8px;
         border-radius: 5px;
         font-size: 11.5px;
@@ -471,7 +472,7 @@ code,
     .tb-c {
         display: inline-grid;
         place-items: center;
-        width: 20px;
+        width: 24px; /* WCAG 2.2 minimum target size */
         height: 30px;
         margin-left: -3px;
         border-radius: 5px;
@@ -811,6 +812,12 @@ canvas.niivue-canvas:focus-visible {
         bottom: 0;
         z-index: 40;
         box-shadow: var(--elev-2);
+    }
+    /* ...and the viewer toolbar wraps short of it, or the inspector covers
+       its right-hand buttons (8 of 23 at 1024 px). 320 px + the bar's 8 px. */
+    [data-testid="dashboard-root"]:has([data-testid="inspector"][data-home])
+        [data-testid="topbar"][aria-orientation="horizontal"] {
+        padding-right: 328px;
     }
 }
 /* The inspector panel (lib/inspector.js): empty when its layer was removed. */

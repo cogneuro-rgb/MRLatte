@@ -9,6 +9,7 @@ import { BASE_VOLUME, NO_BASE } from "@/lib/atlasConfig";
 import { dicomSeriesDownloadUrl } from "@/lib/dicom";
 import { saveBinaryFile } from "@/lib/workspace";
 import { toast } from "sonner";
+import { ensureOk } from "@/lib/http";
 
 /**
  * Base Volume sidebar section: the base scan's layer controls (visibility,
@@ -65,7 +66,7 @@ export function BaseVolumeSection({
     try {
       const url = dicomSeriesDownloadUrl(dicomDownload.jobId, dicomDownload.seriesId);
       const resp = await fetch(url);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      await ensureOk(resp);
       const buf = await resp.arrayBuffer();
       const r = await saveBinaryFile(`${dicomDownload.seriesId}.nii.gz`, "application/gzip", buf);
       if (!r.canceled) toast.success("NIfTI saved", { description: r.filePath });

@@ -34,7 +34,7 @@ async def run_atlas_validation():
     try:
         return await run_in_threadpool(_run_atlas_checks, ATLAS_DIR)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Atlas check failed: {e}")
+        raise server_error("Atlas check", e)
 @router.get("/validation/round-trip")
 async def run_round_trip_validation():
     """Round-trip fidelity + neuropythy reference validation (runs in ~10-30 s)."""
@@ -49,6 +49,6 @@ async def run_round_trip_validation():
             _run_worker_json, VALIDATION_WORKER_SCRIPT,
             {"scripts_dir": scripts_dir, "atlas_dir": str(ATLAS_DIR)}, workdir, 300)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Round-trip validation failed: {e}")
+        raise server_error("Round-trip validation", e)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)

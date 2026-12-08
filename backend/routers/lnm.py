@@ -110,7 +110,7 @@ async def lnm_compute(
         if completed.returncode != 0:
             err = completed.stderr.decode(errors="replace")[-1000:]
             _cleanup()
-            raise HTTPException(status_code=500, detail=f"LNM worker failed: {err}")
+            raise server_error("Lesion network mapping", err)
 
         info = json.loads(completed.stdout.decode())
 
@@ -121,7 +121,7 @@ async def lnm_compute(
         raise
     except Exception as e:  # noqa: BLE001
         _cleanup()
-        raise HTTPException(status_code=500, detail=f"Lesion network mapping failed: {e}")
+        raise server_error("Lesion network mapping", e)
 # ── Pollable job variant (progress bar) ──────────────────────────────────────
 # Same compute as /lnm/compute, but run as a background job whose worker streams
 # staged progress (including the specificity permutation %) into status.json.
