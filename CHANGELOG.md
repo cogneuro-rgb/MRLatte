@@ -122,7 +122,27 @@ do it, so an older one works as before):
   link to the release page. Nothing is downloaded or installed, and nothing about you or your scans
   is sent. Check now asks straight away.
 
+### Faster
+- **Summary: tract dissection and lesion network mapping now run at the same time**, so the two
+  together take about as long as the slower one (7.4 s instead of 17.7 s on a 32-core PC). Results
+  are identical.
+- **Tract dissection: 10.3 s → 6.0 s.** Picking the streamlines that touch the lesion (3.7 s → 1.1 s)
+  and the per-region overlap tables (HCP1065: 2.9 s → 1.1 s) do the same work in fewer passes; the
+  selected streamlines and tables are identical.
+- **Lesion network mapping: specificity 5.2 s → 2.7 s** (4.4 s on a 4-core machine). The 100
+  random-lesion permutations run in parallel, and skip two correlations they never used. The
+  significant voxels are the same; the z-map differs by at most 0.0000007, the same size as the
+  differences between two computers.
+
 ### Fixed and improved
+- **Error messages say what went wrong and what to do.** A failed step no longer shows a bare
+  "Save failed" or a page of Python error text: it names the cause in plain words and the next step
+  (try again, check the Module store, restart MRLatte). Forms that are missing a value say which
+  field, instead of "[object Object]".
+- **Easier with a keyboard and screen reader.** Every dropdown has a name a screen reader reads out,
+  and small toggle buttons and the toolbar's option arrows are at least 24 px (WCAG 2.2).
+- **In a window under 1200 px**, the Layer settings panel no longer covers the right end of the
+  viewer toolbar; the toolbar wraps beside it.
 - **The bundled MNI152 template's header is fixed.** Its qform had the voxel size but no offset,
   while its sform held the real MNI position, so tools that read the qform (ANTs, ITK-SNAP) placed
   the template about 150 mm away. Both now agree; the image itself is unchanged. Exports were already

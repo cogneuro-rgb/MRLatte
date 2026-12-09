@@ -4,6 +4,7 @@
   "private": true,
   "description": "MRLatte — neuroimaging visualization dashboard",
   "author": "MRLatte",
+  "license": "BSD-3-Clause",
   "homepage": "./",
   "main": "public/electron.js",
   "proxy": "http://localhost:8001",

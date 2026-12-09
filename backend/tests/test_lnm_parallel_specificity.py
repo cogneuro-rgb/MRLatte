@@ -43,6 +43,11 @@ def test_threads_give_the_sequential_result():
 
 
 def test_lesions_are_drawn_in_rng_order(monkeypatch):
+    # A stand-in switch, so threads run even where numpy has no OpenBLAS
+    # (macOS wheels use Accelerate: there the code stays on one thread).
+    state = {"n": 4}
+    monkeypatch.setattr(lnm_backend, "_blas_threads",
+                        lambda: (lambda: state["n"], lambda n: state.update(n=n)))
     c = _toy()
     seen = {}
     real = lnm_backend.Connectome.metric_from_w

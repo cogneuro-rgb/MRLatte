@@ -1,9 +1,125 @@
-# MRLatte
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/icon-dark-mode.png">
+    <img src="frontend/electron/build-resources/icon.png" alt="MRLatte" width="96">
+  </picture>
+</p>
 
-Neuroimaging visualization + clinical analysis dashboard. React + NiiVue + Electron on the
-frontend, FastAPI on the backend.
+<h1 align="center">MRLatte</h1>
 
-## Quickstart (web, dev)
+<p align="center">
+  <b>A desktop app for looking at brain scans and analysing lesions.</b><br>
+  Load or draw a lesion and see which regions, white-matter tracts and brain networks it touches,<br>
+  with a report you can save. Everything runs on your own computer.
+</p>
+
+<p align="center">
+  <a href="https://github.com/cogneuro-rgb/MRLatte/releases/latest"><img src="https://img.shields.io/github/v/release/cogneuro-rgb/MRLatte?label=release&color=c8956b" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-6f695f" alt="Windows, macOS and Linux">
+  <img src="https://img.shields.io/badge/scans-stay%20on%20your%20computer-4f7a5a" alt="Scans stay on your computer">
+  <img src="https://img.shields.io/badge/viewer-NiiVue-3b6ea8" alt="Viewer built on NiiVue">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/licence-BSD--3--Clause-8b949e" alt="Licence: BSD-3-Clause"></a>
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/viewer.webp" alt="MRLatte with a lesion on the MNI152 template: coronal, sagittal and axial slices and a 3D render, with the sidebar of sections on the left" width="100%">
+</p>
+
+<p align="center"><sub>All screenshots use a synthetic lesion on the MNI152 template, not patient data.</sub></p>
+
+---
+
+## What it does
+
+| | |
+|---|---|
+| **View** | NIfTI, MGZ and MRtrix images on the MNI152 template or your own scan: slices, multiplanar, mosaic and a 3D render, with atlases, activation maps and tractography as layers. DICOM folders convert on import. |
+| **Draw** | Trace a lesion with pen, brush and fill, interpolate between slices, dilate, erode and smooth, and check the mask before you save it. |
+| **Report** | One button gives a lesion report: size, hemisphere, centre, the atlas regions it overlaps, the tracts it disconnects and the network it belongs to, with figures. Save it as HTML or PDF. |
+| **Tract dissection** | Which named white-matter tracts pass through the lesion, using your own whole-brain tractogram, shown in 2D and 3D. |
+| **Lesion network mapping** | Degree-adjusted lesion network mapping (DA-LNM) with a specificity test against random lesions of the same size. |
+| **And more** | Atlas overlap tables, measurements, cluster analysis of activation maps, visual-field deficits from retinotopy atlases, and follow-up scans aligned to a baseline. |
+
+## A closer look
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/drawing.webp" alt="Drawing a lesion on an axial slice, with the drawing tools in the sidebar"></td>
+    <td width="50%"><img src="docs/screenshots/report.webp" alt="A lesion report: a summary sentence, then the lesion on axial, coronal and sagittal slices"></td>
+  </tr>
+  <tr>
+    <td><b>Draw a lesion.</b> Pen, brush and fill on any slice, interpolation between slices, and a quality check of the mask before you save it.</td>
+    <td><b>Get a report.</b> Where the lesion is, what it overlaps, which tracts and networks it affects, in one page you can save or print.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/tract-dissection.webp" alt="Tracts passing through the lesion, coloured by direction, on coronal, sagittal and axial slices and in 3D"></td>
+    <td><img src="docs/screenshots/network-mapping.webp" alt="A lesion network map: regions connected to the lesion in warm colours and anticorrelated regions in cool colours"></td>
+  </tr>
+  <tr>
+    <td><b>Tract dissection.</b> The streamlines that pass through the lesion, coloured by direction, with the named tracts they belong to.</td>
+    <td><b>Lesion network mapping.</b> The regions functionally connected to the lesion (warm) and anticorrelated with it (cool).</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/preferences-light.webp" alt="The Preferences window in light mode, over the viewer"></td>
+    <td><img src="docs/screenshots/presets.webp" alt="The first-run screen asking what you will use MRLatte for, with presets such as Lesion tracing and Lesion analysis"></td>
+  </tr>
+  <tr>
+    <td><b>Light and dark.</b> Follows your system, with text size, spacing, transparency and how the viewer opens in Preferences.</td>
+    <td><b>Presets.</b> Pick what you use MRLatte for, and the sidebar shows the sections that job needs, in a useful order.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/screenshots/module-store.webp" alt="The Modules window listing installed modules with their sizes"></td>
+    <td valign="top"><b>Install only what you need.</b> Analysis engines, extra atlases and figure libraries install from the Module store when you first need them, and can be removed again.</td>
+  </tr>
+</table>
+
+## Download
+
+Get the installer for your system from the [latest release](https://github.com/cogneuro-rgb/MRLatte/releases/latest):
+
+- **Windows:** the `.exe` installer. It installs for your user only, so no administrator rights are needed.
+- **macOS:** the `.dmg` for Apple Silicon or Intel. The app isn't signed with an Apple Developer ID yet, so the first time, open it from **System Settings ▸ Privacy & Security ▸ Open Anyway** (or see [Building for macOS](#building-for-macos)).
+- **Linux:** the `.AppImage` (x64). Make it executable (`chmod +x`) and open it.
+
+Tract dissection and lesion network mapping need two files you supply yourself, a whole-brain
+tractogram and a connectome bundle: their licences don't allow us to redistribute them (see
+[Data: what ships vs. what you provide](#data-what-ships-vs-what-you-provide)).
+
+## Your scans stay on your computer
+
+The desktop app works offline. Scans, drawings and results are processed and stored on your machine
+and are never uploaded. There is no telemetry. The only network requests are the ones you start:
+installing a module, and the update check, which is off until you turn it on (Preferences ▸
+Notifications) and then asks GitHub for the latest version number, nothing else.
+
+## Research use
+
+MRLatte is research software.
+
+## Built on
+
+- [NiiVue](https://github.com/niivue/niivue) for the image viewer
+- [LQTpy](https://github.com/rohan3412/LQTpy) for lesion quality checks and the lesion report's measures
+- [DIPY](https://dipy.org) and [NiBabel](https://nipy.org/nibabel/) for tract dissection and image input and output
+- [dcm2niix](https://github.com/rordenlab/dcm2niix) for DICOM conversion
+- Atlases: MNI152 2009c (Fonov et al.), AAL (Tzourio-Mazoyer et al. 2002), Harvard-Oxford (Harvard
+  CMA / FSL), Destrieux (Destrieux et al. 2010), Jülich (Eickhoff et al. 2005), Yeo-7 (Yeo, Krienen
+  et al. 2011), visfAtlas (Rosenke et al. 2020), JHU white matter (Mori et al.), HCP1065 and HCP842
+  tracts (Yeh et al.), IIT (Varentsova, Zhang et al.), and retinotopy from Benson et al. 2014 and
+  Wang et al. 2015. Each atlas's licence and attribution is in `data/modules/manifest.json` and in
+  the app's Atlas Manager.
+
+## Licence
+
+MRLatte's code is released under the [BSD 3-Clause licence](LICENSE). The atlases and templates
+keep their own licences, listed for each one in `data/modules/manifest.json`.
+
+## For developers
+
+MRLatte is a React + NiiVue + Electron front end with a FastAPI back end. The rest of this page
+covers running it from source, its data modules and building the installers.
+
+### Quickstart (web, dev)
 
 Two terminals — the backend serves the API and the atlas files; the frontend dev server proxies
 to it.
@@ -28,7 +144,7 @@ to render. Subsequent runs just need `yarn start`.
 
 **DICOM import** additionally needs the `dcm2niix` binary on `PATH`.
 
-## Layout
+### Layout
 
 ```
 backend/         FastAPI backend (server.py + worker scripts)
@@ -45,7 +161,7 @@ sits inside it too, alongside the payload it describes. In an installed copy the
 `%LOCALAPPDATA%\MRLatte\modules` (macOS: `~/Library/Application Support/MRLatte/modules`); either
 can be overridden with `MRLATTE_MODULE_ROOT`.
 
-## Data: what ships vs. what you provide
+### Data: what ships vs. what you provide
 
 **Ships in the repo** — atlas packs (MNI152, AAL, Harvard-Oxford, Destrieux, Juelich, Benson-Wang
 retinotopy, HCP/IIT/JHU tract atlases). Viewing, DICOM import, ROI work, and retinotopy work with
@@ -86,7 +202,7 @@ and upload them to that release:
 python tools/scripts/pack_data_modules.py    # one <id>.zip per data module, in ../MRLatte-build/module-assets
 ```
 
-## Building a Windows installer
+### Building a Windows installer
 
 Build machine needs internet, a full Python 3.11 (`py -3.11`), Node + yarn, and **`git` on PATH**
 (`backend/requirements-frozen.txt` pins `lqtpy` via a `git+https` URL, which pip fetches by
@@ -133,7 +249,7 @@ a Windows installer — an earlier 7-Zip self-extracting build was dropped once 
 out: it launched a console window opening a browser tab rather than a real desktop window, needed
 an extra manual 7-Zip install on the build machine, and had no uninstaller.
 
-## Building for macOS
+### Building for macOS
 
 macOS disk images (Apple Silicon and Intel) are built by GitHub Actions, in
 `.github/workflows/mac-build.yml`, on every push to the `macos` branch or by hand from the
@@ -188,7 +304,7 @@ The module root on macOS is `~/Library/Application Support/MRLatte/modules`. The
 modules pin macOS wheels next to the Windows ones (`tools/scripts/pin_python_modules.py` tags each
 compiled wheel with its platform), so the Module Store works the same way there.
 
-## Building for Linux
+### Building for Linux
 
 A Linux AppImage (x64) is built by GitHub Actions in `.github/workflows/linux-build.yml`, on the
 same pushes as the Windows build or by hand. It uses the macOS bundle script
@@ -203,11 +319,7 @@ starts without Chromium's sandbox (`electron.js`): an AppImage can't carry the s
 helper, and Ubuntu 24.04 blocks the other way it works, so it would not start at all there.
 Not done yet: double-click file associations (an AppImage registers none by itself).
 
-## Docker
+### Docker
 
 `deploy/` has the Dockerfile and compose files for a containerized deployment (build context is
 the repo root: `docker compose -f deploy/docker-compose.yml --project-directory . up -d --build`).
-
----
-
-Active work is on the `modular` branch.
