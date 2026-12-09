@@ -5,8 +5,8 @@
 // conventions of lib/summary.js and lib/lesions.js.
 
 import { useEffect, useState } from "react";
-
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
+import { apiBase } from "@/lib/apiBase";
+import { errorText } from "@/lib/http";
 
 /** Carries the HTTP status so callers can tell 503 (engine unavailable) from
  * a 4xx caller error (bad/empty lesion, unknown atlas) from a 5xx environment
@@ -20,12 +20,9 @@ export class LesionMetricsHttpError extends Error {
 }
 
 async function readErrorDetail(r) {
-  let detail = `HTTP ${r.status}`;
-  try {
-    const body = await r.json();
-    detail = body?.detail || detail;
-  } catch { /* keep status */ }
-  return detail;
+  let detail;
+  try { detail = (await r.json())?.detail; } catch { /* not JSON: use the status */ }
+  return errorText(detail, r.status);
 }
 
 // --------------------------------------------------------------------------- #
@@ -36,6 +33,12 @@ let _capabilitiesPromise = null;
 // lqtpy's own release page for a version (inbox 29 Oct: name the engine with a
 // link wherever MRLatte credits it).
 export const lqtpyReleaseUrl = (version) => `https://github.com/rohan3412/LQTpy/releases/tag/v${version}`;
+
+/** Drop the cached capabilities: the LQTpy module may just have been installed
+ *  or removed (ModuleProvider calls this whenever module state is re-read). */
+export function forgetCapabilities() {
+  _capabilitiesPromise = null;
+}
 
 export function getCapabilities({ forceRefresh = false } = {}) {
   if (forceRefresh || !_capabilitiesPromise) {
@@ -144,6 +147,48 @@ export async function fetchQcFix({ lesionId, findingIds, threshold, context, ret
 }
 
 // --------------------------------------------------------------------------- #
+// lqtpy 0.8.0 for drawing tools (backend/lesion_metrics.py): fix previews, the
+// live check while drawing, comparing two masks. Ask only when
+// `hasFeature(caps, ...)` says this lqtpy can; an older one answers 503.
+// --------------------------------------------------------------------------- #
+
+/** Whether the installed lqtpy lists a feature ("qc.fix_plan", "qc.session", "compare", ...). */
+export const hasFeature = (caps, name) => !!caps?.available && (caps.features || []).includes(name);
+
+const postJson = async (path, body) => {
+  const r = await fetch(`${apiBase}${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!r.ok) throw new LesionMetricsHttpError(await readErrorDetail(r), r.status);
+  return r.json();
+};
+
+/** Each fix lqtpy can make, with the voxels it would add and remove (base64 NIfTI masks). */
+export const fetchFixPlan = ({ lesionId, findingIds, context, mni = true }) =>
+  postJson("/api/lesion/qc/fix-plan", { lesion_id: lesionId, finding_ids: findingIds, context, mni });
+
+/** Check the drawing in `file` in its live session `session` (nothing is written on the server). */
+export async function fetchLiveQc({ session, file, mni = true, context, tier = "fast", signal }) {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("session", session);
+  form.append("mni", String(!!mni));
+  if (context) form.append("context", JSON.stringify(context));
+  form.append("tier", tier);
+  const r = await fetch(`${apiBase}/api/lesion/qc/live`, { method: "POST", body: form, signal });
+  if (!r.ok) throw new LesionMetricsHttpError(await readErrorDetail(r), r.status);
+  return r.json();
+}
+
+/** Forget a drawing's live session. Best effort. */
+export const closeLiveQc = (session) =>
+  fetch(`${apiBase}/api/lesion/qc/live/${encodeURIComponent(session)}`, { method: "DELETE" }).catch(() => {});
+
+/** What changed from mask a to mask b: volume, overlap, centroid shift, regions. */
+export const fetchCompare = ({ aLesionId, bLesionId }) =>
+  postJson("/api/lesion/compare", { a_lesion_id: aLesionId, b_lesion_id: bLesionId });
+
+// --------------------------------------------------------------------------- #
 // Report fragments — lqtpy's embeddable HTML sections (morphometry detail,
 // network rollup, streamline disconnection, ...) for parts of the report
 // MRLatte doesn't render itself. See backend/lesion_metrics.py::
@@ -211,9 +256,9 @@ export function setDevEngineOverride(next) {
 
 /**
  * React hook for the dev-engine toggle. A module-level pub/sub (not just
- * useState) so the OverlapPanel and LesionReportPanel instances mounted
- * side-by-side under the same lesion (LesionMasksSection's renderLayerExtra)
- * stay in sync when either one flips the switch — a plain per-component
+ * useState) so OverlapPanel (under each lesion, LesionMasksSection's
+ * renderLayerExtra) and ReportPanel stay in sync when either one flips the
+ * switch — a plain per-component
  * useState would only update the component that changed it.
  */
 export function useLesionEngineDevOverride() {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Isolated DIPY tract-dissection worker.
 
-Called by server.py via asyncio.create_subprocess_exec — any crash here
+Run as a subprocess by the tract routes and the summary job — any crash here
 (segfault, OOM, DIPY C-extension error) exits this subprocess and returns
 HTTP 500 to the client; uvicorn is never affected.
 

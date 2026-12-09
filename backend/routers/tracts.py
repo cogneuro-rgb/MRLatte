@@ -45,9 +45,13 @@ async def tract_subsample(
 
     try:
         in_path = workdir / name
-        # Stream the upload to disk in chunks instead of buffering it all in RAM.
-        with open(in_path, "wb") as dst:
-            shutil.copyfileobj(file.file, dst)
+        # Stream the upload to disk in chunks instead of buffering it all in
+        # RAM, in a thread: a tractogram is large and the copy blocked every
+        # other request (progress polls included) while it ran.
+        def _save():
+            with open(in_path, "wb") as dst:
+                shutil.copyfileobj(file.file, dst)
+        await run_in_threadpool(_save)
         out_path = workdir / f"subsampled{ext}"
         info = await run_in_threadpool(
             _run_tract_subsample, in_path, out_path, max_streamlines
@@ -67,7 +71,7 @@ async def tract_subsample(
         raise
     except Exception as e:  # noqa: BLE001
         _cleanup()
-        raise HTTPException(status_code=500, detail=f"Subsampling failed: {e}")
+        raise server_error("Tract subsampling", e)
 @router.get("/tracts/dissect/available")
 def tract_dissect_available():
     """Report whether dipy is installed and the global tract file is present.
@@ -135,7 +139,7 @@ async def tract_dissect(
         shutil.rmtree(workdir, ignore_errors=True)
 
     try:
-        lesion_path = save_upload_nifti(file, workdir)
+        lesion_path = await run_in_threadpool(save_upload_nifti, file, workdir)
 
         config = {
             "lesion_path":       str(lesion_path),
@@ -175,16 +179,19 @@ async def tract_dissect(
             raise HTTPException(status_code=504,
                 detail="Dissection timed out (>10 min). The tractogram may be too large for available RAM.")
 
+        # The worker's expected failure ({"error"} on stdout, exit 1) is the
+        # user's problem, not a crash: answer 422 with its own message.
+        expected = _worker_stdout_error(completed.stdout)
+        if expected:
+            _cleanup()
+            raise HTTPException(status_code=422, detail=expected)
+
         if completed.returncode != 0:
             err = completed.stderr.decode(errors="replace")[-1000:]
             _cleanup()
-            raise HTTPException(status_code=500, detail=f"Dissection worker failed: {err}")
+            raise server_error("Tract dissection", err)
 
         info = json.loads(completed.stdout.decode())
-        # Worker signals MNI-space validation failure via an error key
-        if "error" in info:
-            _cleanup()
-            raise HTTPException(status_code=422, detail=info["error"])
 
         _cleanup()
         return JSONResponse(content=info)
@@ -193,7 +200,7 @@ async def tract_dissect(
         raise
     except Exception as e:
         _cleanup()
-        raise HTTPException(status_code=500, detail=f"Dissection failed: {e}")
+        raise server_error("Tract dissection", e)
 @router.post("/tracts/dissect/between")
 async def tract_dissect_between(
     file_a: UploadFile = File(...),
@@ -231,8 +238,8 @@ async def tract_dissect_between(
     try:
         # Distinct stems avoid collision when both uploads share a basename;
         # each extension (.nii/.nii.gz) is chosen from the file's real magic bytes.
-        path_a = save_upload_nifti(file_a, workdir, stem="lesion_a")
-        path_b = save_upload_nifti(file_b, workdir, stem="lesion_b")
+        path_a = await run_in_threadpool(save_upload_nifti, file_a, workdir, stem="lesion_a")
+        path_b = await run_in_threadpool(save_upload_nifti, file_b, workdir, stem="lesion_b")
 
         # "starts at"/"terminates at" both mean an endpoint lies in the ROI
         # (streamlines are undirected); anything else is treated as pass-through.
@@ -270,6 +277,13 @@ async def tract_dissect_between(
             raise HTTPException(status_code=504,
                 detail="Between-dissection timed out (>10 min).")
 
+        # The worker's expected failure ({"error"} on stdout, exit 1) is the
+        # user's problem, not a crash: answer 422 with its own message.
+        expected = _worker_stdout_error(completed.stdout)
+        if expected:
+            _cleanup()
+            raise HTTPException(status_code=422, detail=expected)
+
         if completed.returncode != 0:
             err = completed.stderr.decode(errors="replace")[-1000:]
             _cleanup()
@@ -277,9 +291,6 @@ async def tract_dissect_between(
                 detail=f"Between-dissection worker failed: {err}")
 
         info = json.loads(completed.stdout.decode())
-        if "error" in info:
-            _cleanup()
-            raise HTTPException(status_code=422, detail=info["error"])
 
         _cleanup()
         return JSONResponse(content=info)
@@ -288,7 +299,7 @@ async def tract_dissect_between(
         raise
     except Exception as e:
         _cleanup()
-        raise HTTPException(status_code=500, detail=f"Between-dissection failed: {e}")
+        raise server_error("Between-lesion dissection", e)
 # ── Pollable job variants (progress bar) ─────────────────────────────────────
 # Same compute as /tracts/dissect and /tracts/dissect/between, but run as a
 # background job whose worker streams staged progress into status.json. The
@@ -313,7 +324,7 @@ async def tract_dissect_start(
     result_id = str(uuid.uuid4())
     job_dir   = DISSECT_JOBS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
-    lesion_path = save_upload_nifti(file, job_dir)
+    lesion_path = await run_in_threadpool(save_upload_nifti, file, job_dir)
 
     config = {
         "lesion_path":       str(lesion_path),
@@ -359,8 +370,8 @@ async def tract_dissect_between_start(
     result_id = str(uuid.uuid4())
     job_dir   = DISSECT_JOBS_DIR / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
-    path_a = save_upload_nifti(file_a, job_dir, stem="lesion_a")
-    path_b = save_upload_nifti(file_b, job_dir, stem="lesion_b")
+    path_a = await run_in_threadpool(save_upload_nifti, file_a, job_dir, stem="lesion_a")
+    path_b = await run_in_threadpool(save_upload_nifti, file_b, job_dir, stem="lesion_b")
 
     config = {
         "lesion_path_a":     str(path_a),

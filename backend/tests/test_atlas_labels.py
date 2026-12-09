@@ -142,9 +142,13 @@ def test_read_labels_or_empty_never_raises(tmp_path):
     assert atlas_labels.read_labels_or_empty(bad) == []
 
 
-def test_shipped_atlases_all_parse():
-    """The real files, in the canonical layout the migration produced."""
+def test_shipped_atlases_all_parse(monkeypatch):
+    """The real files, in the canonical layout the migration produced. Reads
+    the checkout's tracked atlases: conftest points the module root at an
+    empty temp folder, which made this always skip."""
     import atlas_registry
+    import deps
+    monkeypatch.setattr(deps, "ATLAS_DIR", Path(__file__).resolve().parents[2] / "data" / "modules" / "atlases")
     found = atlas_registry.scan()
     if not found:
         pytest.skip("no atlases installed in this module root")

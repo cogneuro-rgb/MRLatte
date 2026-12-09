@@ -2,7 +2,7 @@
  * Build the per-step {key, label, state} array RunningIndicator expects,
  * from a panel's own ordered stage-definition list and the current job.
  * Extracted from three near-identical copies of this computation
- * (TractDissectionPanel, DaLnMapperPanel, OneClickSummaryPanel); behaviour
+ * (TractDissectionPanel, DaLnMapperPanel, ReportPanel); behaviour
  * is unchanged — this is a relocation, not a redesign.
  *
  * Callers that only show a SUBSET of stages (e.g. One-Click Summary hiding

@@ -1,9 +1,10 @@
 {
   "name": "frontend",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "description": "MRLatte — neuroimaging visualization dashboard",
   "author": "MRLatte",
+  "license": "BSD-3-Clause",
   "homepage": "./",
   "main": "public/electron.js",
   "proxy": "http://localhost:8001",
@@ -13,13 +14,17 @@
     "build": "craco build && node ../tools/build/staged-frontend.js stamp",
     "check:staged": "node ../tools/build/staged-frontend.js check",
     "test": "craco test",
-    "electron:dev": "cross-env MRLATTE_DEV=1 wait-on http://localhost:3000 && electron .",
+    "electron:dev": "wait-on http://localhost:3000 && cross-env MRLATTE_DEV=1 electron .",
     "electron:start": "concurrently -k \"craco start\" \"yarn electron:dev\"",
     "electron:build": "yarn build && yarn check:staged && electron-builder",
     "dist:win": "yarn build && yarn check:staged && electron-builder --win --x64",
-    "dist:win:full": "yarn build && yarn check:staged && electron-builder --win --x64 -c ../tools/build/electron-full.json",
+    "dist:win:full": "yarn build && yarn check:staged && electron-builder --win --x64 -c ../tools/build/electron-full.js",
+    "dist:win:viewer": "yarn build && yarn check:staged && electron-builder --win --x64 -c ../tools/build/electron-viewer.js",
     "dist:linux": "yarn build && yarn check:staged && electron-builder --linux --x64",
-    "dist:mac": "yarn build && yarn check:staged && electron-builder --mac --x64",
+    "dist:mac:arm64": "yarn build && yarn check:staged && electron-builder --mac --arm64",
+    "dist:mac:x64": "yarn build && yarn check:staged && electron-builder --mac --x64",
+    "dist:mac:arm64:viewer": "yarn build && yarn check:staged && electron-builder --mac --arm64 -c ../tools/build/electron-viewer.js",
+    "dist:mac:x64:viewer": "yarn build && yarn check:staged && electron-builder --mac --x64 -c ../tools/build/electron-viewer.js",
     "setup": "yarn install && node ../tools/scripts/modules.mjs add --core",
     "setup:full": "yarn install && node ../tools/scripts/modules.mjs add --all",
     "modules": "node ../tools/scripts/modules.mjs",
@@ -40,8 +45,6 @@
   "devDependencies": {
     "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
     "@craco/craco": "^7.1.0",
-    "@emergentbase/visual-edits": "https://assets.emergent.sh/npm/emergentbase-visual-edits-1.0.8.tgz",
-    "@eslint/js": "9.23.0",
     "@fontsource/instrument-sans": "5",
     "@fontsource/jetbrains-mono": "5",
     "@niivue/niivue": "^0.68.2",
@@ -70,7 +73,6 @@
     "sonner": "^2.0.3",
     "tailwind-merge": "^3.2.0",
     "tailwindcss": "^3.4.17",
-    "tailwindcss-animate": "^1.0.7",
     "wait-on": "^9.0.10"
   },
   "packageManager": "yarn@1.22.22+sha512.a6b2f7906b721bba3d67d4aff083df04dad64c399707841b7acf00f6b133b7ac24255f2652fa22ae3534329dc6180534e98d17432037ff6fd140556e2bb3137e",
@@ -90,6 +92,7 @@
       "build/electron.js",
       "build/preload.js",
       "build/deepLinkParser.js",
+      "build/updateCheck.js",
       "electron/**/*",
       "package.json"
     ],
@@ -120,6 +123,7 @@
       }
     ],
     "asar": true,
+    "afterPack": "../tools/build/mac-adhoc-sign.js",
     "protocols": {
       "name": "MRLatte Deep Link",
       "schemes": [
@@ -145,7 +149,7 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "MRLatte",
-      "installerIcon": "electron/build-resources/icon.ico",
+      "installerIcon": "electron/build-resources/installer.ico",
       "uninstallerIcon": "electron/build-resources/icon.ico"
     },
     "linux": {
@@ -153,14 +157,43 @@
         "AppImage"
       ],
       "category": "Science",
-      "icon": "electron/build-resources/icon.png"
+      "icon": "electron/build-resources/icon.png",
+      "executableName": "mrlatte",
+      "artifactName": "MRLatte-${version}-linux-${arch}.${ext}"
     },
     "mac": {
       "target": [
         "dmg"
       ],
       "category": "public.app-category.healthcare-fitness",
-      "icon": "electron/build-resources/icon.icns"
+      "icon": "electron/build-resources/icon.icns",
+      "artifactName": "MRLatte-${version}-mac-${arch}.${ext}",
+      "minimumSystemVersion": "12.0",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "fileAssociations": [
+        {
+          "ext": "nii",
+          "name": "NIfTI Image",
+          "role": "Viewer"
+        },
+        {
+          "ext": "gz",
+          "name": "Compressed NIfTI Image (.nii.gz)",
+          "role": "Viewer",
+          "rank": "Alternate"
+        },
+        {
+          "ext": "mrlatte",
+          "name": "MRLatte Workspace",
+          "role": "Editor",
+          "rank": "Owner"
+        }
+      ]
+    },
+    "dmg": {
+      "icon": "electron/build-resources/installer.icns"
     },
     "electronLanguages": [
       "en-US"

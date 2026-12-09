@@ -1,7 +1,14 @@
 import React from "react";
-import { ChevronDown, ChevronRight, ChevronUp, RefreshCw } from "lucide-react";
-import { useCapability, useModulesFor } from "@/hooks/use-modules";
-import { moduleSize, moduleStatus } from "@/lib/modules";
+import { createPortal } from "react-dom";
+import { AppWindow, ChevronDown, ChevronRight, ChevronUp, PanelsTopLeft, RefreshCw, Undo2 } from "lucide-react";
+import { useCapability, useModules, useModulesFor } from "@/hooks/use-modules";
+import { usePreference } from "@/lib/preferences";
+import { effectsOn } from "@/lib/viewer/effects";
+import { SECTION_IDS, effectiveOrder } from "@/lib/sections";
+import { moveBefore, sectionDropTarget } from "@/lib/panelLayout";
+import { DockedFrame, GripButton, dropPanel, floatAt, useDockSlot, useGripDrag, usePlacement, useRevealPanel } from "@/components/Movable";
+import { isRedistributable, moduleSize, moduleStatus, toInstallFor } from "@/lib/modules";
+import { retryFailedLazyLoads } from "@/lib/lazyWithRetry";
 
 // Error boundary that catches chunk-load failures (and any other render error)
 // inside a SidebarSection. Shows a minimal inline fallback with a Refresh
@@ -19,6 +26,9 @@ class ChunkErrorBoundary extends React.Component {
     return { hasError: true, isChunkError };
   }
   reset() {
+    // A panel whose code failed to download gets a fresh attempt (React would
+    // otherwise re-throw the remembered failure: lib/lazyWithRetry.js).
+    retryFailedLazyLoads();
     this.setState({ hasError: false, isChunkError: false });
   }
   render() {
@@ -144,7 +154,30 @@ export const SidebarSection = ({
 }) => {
   const has = useCapability(capability || "__none__");
   const neededModules = useModulesFor(capability || "__none__");
+  const { modules: allModules, storeOpen } = useModules();
   const unavailable = available === false || (!!capability && has === false);
+  // Preferences: leave a section out while its module is missing. Never while
+  // module status is still loading (unavailable is then false, not hidden).
+  const [hideUnavailable] = usePreference("hideUnavailableSections");
+  // Preferences ▸ Sidebar: left out by choice (or by a preset), and its place
+  // in a custom order (CSS order in the sidebar, a sort in the rail).
+  const [leftOut] = usePreference("hiddenSections");
+  const [savedOrder, setSavedOrder] = usePreference("sectionOrder");
+  const hidden = (hideUnavailable && unavailable) || leftOut.includes(testId);
+  const order = savedOrder.length ? effectiveOrder(savedOrder).indexOf(testId) : -1;
+  // Its module just installed: the section glows once as it unlocks (or
+  // slides back in, when hidden while unusable). Not on first load, and not
+  // behind the module store: it waits until the store closes (feel test).
+  const wasUnavailable = React.useRef(unavailable);
+  const [unlockDue, setUnlockDue] = React.useState(false);
+  const [unlocked, setUnlocked] = React.useState(false);
+  React.useEffect(() => {
+    if (wasUnavailable.current && !unavailable && effectsOn()) setUnlockDue(true);
+    wasUnavailable.current = unavailable;
+  }, [unavailable]);
+  React.useEffect(() => {
+    if (unlockDue && !storeOpen) { setUnlockDue(false); setUnlocked(true); }
+  }, [unlockDue, storeOpen]);
   const [openState, setOpenState] = React.useState(defaultOpen);
   const isControlled = openProp !== undefined;
   const open = isControlled ? openProp : openState;
@@ -166,35 +199,115 @@ export const SidebarSection = ({
   const setOpenRef = React.useRef(setOpen);
   setOpenRef.current = setOpen;
   React.useEffect(() => {
-    if (!ctl) return undefined;
+    if (!ctl || hidden) return undefined;
     return ctl.register(id, {
       isOpen: openRef.current,
       setOpen: (v) => setOpenRef.current(v),
     });
-  }, [ctl, id]);
+  }, [ctl, id, hidden]);
   React.useEffect(() => { ctl?.report(id, open); }, [ctl, id, open]);
 
   // What a greyed-out section needs, shown as a pill on its row: one
-  // missing module names its size, several are counted.
-  const missing = neededModules.filter((m) => moduleStatus(m) !== "installed");
+  // missing module names its size, several are counted. A module that isn't
+  // redistributable can't be installed, only sideloaded — same words as the
+  // section's own gate (ModuleGate).
+  const missing = toInstallFor(neededModules, allModules).filter((m) => moduleStatus(m) !== "installed");
+  const verb = missing.length === 1 && !isRedistributable(missing[0]) ? "Sideload" : "Install";
   const gatePill = !unavailable ? null
-    : missing.length === 1 ? (moduleSize(missing[0]) === "unknown size" ? "Install" : `Install · ${moduleSize(missing[0])}`)
+    : missing.length === 1 ? (moduleSize(missing[0]) === "unknown size" ? verb : `${verb} · ${moduleSize(missing[0])}`)
     : missing.length > 1 ? `Add ${missing.length} modules`
     : null;
 
   React.useEffect(() => {
-    ctl?.describe(id, { testId, title, icon: Icon, badge, unavailable, gatePill });
-  }, [ctl, id, testId, title, Icon, badge, unavailable, gatePill]);
+    ctl?.describe(id, { testId, title, icon: Icon, badge, unavailable, gatePill, order });
+  }, [ctl, id, testId, title, Icon, badge, unavailable, gatePill, order]);
+
+  // Movable panels: a grip on the row drags the section. Over the sidebar it
+  // reorders (the same saved order as Preferences ▸ Sections); over a tile or
+  // the layout's edge it docks there (components/Movable.jsx); anywhere else
+  // it floats as a card. Its content is rendered once into a detached element
+  // that is moved between the sidebar and its slot (docked or floating), so
+  // its state survives the move.
+  const move = usePlacement(testId, "movableSections");
+  const floating = move.allowed && move.placement.dock === "float";
+  const docked = move.allowed && move.placement.dock !== "home";
+  const dockEl = useDockSlot(testId, docked);
+  const dockSlot = React.useRef(null);
+  const host = React.useMemo(() => {
+    if (!move.allowed) return null;
+    const el = document.createElement("div");
+    el.className = "space-y-2.5";
+    return el;
+  }, [move.allowed]);
+  const inlineSlot = React.useRef(null);
+  React.useLayoutEffect(() => {
+    const to = docked ? dockSlot.current : inlineSlot.current;
+    if (host && to && host.parentNode !== to) to.appendChild(host);
+  });
+  const rootRef = React.useRef(null);
+  const sectionTarget = (x, y) => {
+    const nav = rootRef.current?.closest("nav");
+    const r = nav?.getBoundingClientRect();
+    if (!r || x < r.left || x > r.right || y < r.top || y > r.bottom) return null;
+    const items = [...nav.querySelectorAll("[data-section]")]
+      .filter((el) => el !== rootRef.current && el.getBoundingClientRect().height > 0)
+      .map((el) => { const b = el.getBoundingClientRect(); return { id: el.dataset.testid, top: b.top, bottom: b.bottom }; });
+    return { type: "reorder", ...sectionDropTarget(items, y), left: r.left, width: r.width };
+  };
+  const { onGripDown, overlay } = useGripDrag({
+    title,
+    kind: testId,
+    extraTarget: sectionTarget,
+    onDrop: (target, p) => {
+      if (target?.type === "reorder") {
+        const next = moveBefore(effectiveOrder(savedOrder), testId, target.beforeId);
+        setSavedOrder(next.every((sid, i) => sid === SECTION_IDS[i]) ? [] : next);
+        if (docked) move.dispatch({ type: "home" });
+      } else {
+        dropPanel(move.dispatch, target, p, { w: 340, h: 360 });
+        setOpen(true);
+      }
+    },
+  });
+  const away = docked;
+  // Docked or floating, the section leaves its place in the sidebar for a
+  // one-line row under "Docked" at the bottom (owner, 27 Nov: compact rows).
+  const reveal = useRevealPanel();
+  const [dockedGroup, setDockedGroup] = React.useState(null);
+  React.useLayoutEffect(() => {
+    const el = away ? rootRef.current?.closest("nav")?.querySelector("[data-docked-group]") || null : null;
+    setDockedGroup((g) => (g === el ? g : el));
+  }, [away]);
+
+  if (hidden) return null;
+
+  const body = (
+    <React.Suspense
+      fallback={
+        <div className="py-2 text-[12px] text-subtle" data-loading="">
+          Loading…
+        </div>
+      }
+    >
+      <ChunkErrorBoundary>
+        {children}
+      </ChunkErrorBoundary>
+    </React.Suspense>
+  );
 
   return (
     <div
-      className={`rounded-lg transition-colors ${open ? "my-1 border border-border bg-card" : "border border-transparent"}`}
+      ref={rootRef}
+      data-section=""
+      className={`group/section relative rounded-lg transition-colors ${away && dockedGroup ? "hidden" : open || away ? "my-1 border border-border bg-card" : "border border-transparent"} ${unlocked ? "glow-once" : ""}`}
+      onAnimationEnd={(e) => { if (e.animationName === "glow-once") setUnlocked(false); }}
+      style={order >= 0 ? { order } : undefined}
       data-open={open}
       data-testid={testId}
     >
       <button
-        onClick={toggle}
-        aria-expanded={open}
+        onClick={away ? () => { move.dispatch({ type: "home" }); setOpen(true); } : toggle}
+        aria-expanded={open && !away}
         className={`flex h-[38px] w-full items-center gap-2.5 px-2.5 text-left transition-colors ${
           open ? "rounded-t-lg" : "rounded-md hover:bg-panel-hover"
         }`}
@@ -211,9 +324,10 @@ export const SidebarSection = ({
           />
         )}
         <span
-          className={`min-w-0 flex-1 truncate text-[13.5px] ${open ? "font-semibold" : "font-medium"} ${
+          className={`min-w-[4.5rem] flex-1 truncate text-[13.5px] ${open ? "font-semibold" : "font-medium"} ${
             unavailable ? "text-muted-foreground" : "text-foreground"
           }`}
+          title={typeof title === "string" ? title : undefined}
         >
           {title}
         </span>
@@ -224,31 +338,47 @@ export const SidebarSection = ({
           <span className="count" title="Shown now">{badge}</span>
         )}
         {gatePill && (
-          <span className="whitespace-nowrap rounded-full border border-edge px-2 text-[11.5px] leading-[18px] text-muted-foreground">
+          <span className="min-w-0 truncate whitespace-nowrap rounded-full border border-edge px-2 text-[11.5px] leading-[18px] text-muted-foreground">
             {gatePill}
           </span>
         )}
-        {open ? (
+        {away && (
+          <span className="whitespace-nowrap rounded-full border border-edge px-2 text-[11.5px] leading-[18px] text-muted-foreground"
+            title="Click to put it back here">{floating ? "Floating" : "Docked"}</span>
+        )}
+        {away ? null : open ? (
           <ChevronDown size={14} className="flex-shrink-0 text-muted-foreground" />
         ) : (
           <ChevronRight size={14} className="flex-shrink-0 text-subtle" />
         )}
       </button>
-      {(open || keepMounted) && (
+      {move.allowed && !away && (
+        <span className="absolute right-7 top-[5px] opacity-0 transition-opacity focus-within:opacity-100 group-hover/section:opacity-100">
+          <GripButton title={title} kind={testId} onPointerDown={onGripDown} hint="double-click to float it" className="h-7 w-7 bg-card"
+            onDoubleClick={(e) => {
+              const pos = floatAt({ x: e.clientX, y: e.clientY }, { w: 340, h: 200 });
+              move.dispatch({ type: "float", x: pos.x, y: pos.y });
+              setOpen(true);
+            }} />
+        </span>
+      )}
+      {overlay}
+      {away && dockedGroup && createPortal(
+        <DockedRow title={title} icon={Icon} testId={testId} side={move.placement.dock}
+          onShow={() => reveal?.(testId)} onBack={() => { move.dispatch({ type: "home" }); setOpen(true); }} />,
+        dockedGroup)}
+      {move.allowed && (open || keepMounted || away) && createPortal(body, host)}
+      {docked && dockEl && createPortal(
+        <DockedFrame kind={testId} title={title} icon={Icon} onGripDown={onGripDown}>
+          <div ref={dockSlot} className="p-2.5" />
+        </DockedFrame>, dockEl)}
+      {(open || keepMounted) && !away && (
         <div className={`space-y-2.5 px-2.5 pb-2 pt-0.5 ${open ? "" : "hidden"}`}>
           {/* Suspense boundary so lazily code-split panels can stream their chunk
-              on first open without a top-level fallback flashing the whole UI. */}
-          <React.Suspense
-            fallback={
-              <div className="py-2 text-[12px] text-subtle">
-                Loading…
-              </div>
-            }
-          >
-            <ChunkErrorBoundary>
-              {children}
-            </ChunkErrorBoundary>
-          </React.Suspense>
+              on first open without a top-level fallback flashing the whole UI.
+              With movable panels on, `body` is rendered into a detached element
+              (see `host` above) that sits here, or in the floating card. */}
+          {move.allowed ? <div ref={inlineSlot} className="contents" /> : body}
           {/* Item: per-section close row, reuses the existing toggle/setOpen
               handler (no new state). Lives inside the same open/keepMounted
               content div as `children`, so the shared `hidden` class above
@@ -269,9 +399,41 @@ export const SidebarSection = ({
   );
 };
 
+const SIDE_ICON = { tree: PanelsTopLeft, float: AppWindow };
+const SIDE_NAME = { tree: "docked", float: "floating" };
+
+/** A section docked or floating elsewhere, as one line in the sidebar's
+ *  "Docked" group: a click shows it where it is, the arrow puts it back. */
+function DockedRow({ title, icon: Icon, testId, side, onShow, onBack }) {
+  const Where = SIDE_ICON[side];
+  return (
+    <div data-docked-row="" className="flex h-7 items-center gap-1 rounded-md pl-2.5 pr-0.5 transition-colors hover:bg-panel-hover"
+      data-testid={`${testId}-docked-row`}>
+      <button type="button" onClick={onShow} className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
+        title={`${typeof title === "string" ? title : ""} is ${SIDE_NAME[side]}. Click to show it`}>
+        {Icon && <Icon size={14} className="flex-shrink-0 text-muted-foreground" />}
+        <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">{title}</span>
+        {Where && <Where size={13} className="flex-shrink-0 text-subtle" aria-label={SIDE_NAME[side]} />}
+      </button>
+      <button type="button" className="icon-btn h-6 w-6 flex-shrink-0" onClick={onBack}
+        aria-label={`Put ${typeof title === "string" ? title : "it"} back here`} title="Put back here" data-testid={`${testId}-put-back`}>
+        <Undo2 size={13} />
+      </button>
+    </div>
+  );
+}
+
+/** Where docked and floating sections are listed (DockedRow), at the end of
+ *  the sections list; hidden while it has none. */
+export const DockedGroup = ({ style }) => (
+  <div className="docked-group" data-docked-group="" data-testid="docked-group" style={style}>
+    <div className="cap px-2.5 pb-1.5 pt-3.5 text-subtle">Docked</div>
+  </div>
+);
+
 /** Small-caps heading over a group of sidebar sections (Volumes, Analysis, Reference). */
 export const SidebarGroup = ({ children }) => (
-  <div className="cap px-2.5 pb-1.5 pt-3.5 text-subtle first:pt-1.5">{children}</div>
+  <div className="sidebar-group cap px-2.5 pb-1.5 pt-3.5 text-subtle first:pt-1.5">{children}</div>
 );
 
 export default SidebarSection;

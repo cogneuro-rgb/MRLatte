@@ -2,7 +2,8 @@
 //
 // Why: a NIfTI carries two voxel→world transforms, and tools disagree on which
 // to trust when both are coded. nibabel, FSL and niivue prefer the sform; ITK
-// (ANTs, ITK-SNAP) prefers the qform. The bundled MNI152 template has a qform
+// (ANTs, ITK-SNAP) prefers the qform. The bundled MNI152 template had (and
+// installs seeded before 0.6.0 still have) a qform
 // that is pure scaling with NO translation while its sform holds the real
 // MNI offset — so every drawing exported against it (niivue copies the base
 // volume's header) landed ~150 mm apart depending on which tool opened it,

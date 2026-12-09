@@ -2,7 +2,7 @@ import { toast } from "sonner";
 import { NVImage, NVUtilities, PEN_TYPE } from "@niivue/niivue";
 import { interpolateSlices } from "@/lib/drawInterpolate";
 import { rleEncode, rleDecode, hasAnyNonZero, sameBytes } from "@/lib/drawHistory";
-import { harmonizeQformWithSform } from "@/lib/niftiHeader";
+import { harmonizeQformWithSform, setNiftiAffine } from "@/lib/niftiHeader";
 import { transformLabels, mat4ToRows } from "@/lib/drawTransform";
 import { visiblePivot, pivotSignature } from "@/lib/layerPivot";
 import { normalizeTransform, isIdentityTransform, IDENTITY_TRANSFORM } from "@/lib/overlayTransform";
@@ -130,6 +130,9 @@ export function createDrawingApi(ctx, {
         dimsRAS: base.dimsRAS,
         matRAS: base.matRAS,
         hdr: base.hdr,
+        // The bitmap is in NiiVue's RAS frame (dimsRAS/matRAS), not the
+        // file's voxel order: lib/volumeAnalysis.js voxelGrid.
+        rasOrder: true,
       };
     },
     // Shape-morph fill/void-carve of every slice between the last two
@@ -180,7 +183,7 @@ export function createDrawingApi(ctx, {
         });
         return false;
       }
-      drawHistory.current.push(preSnapshot);
+      drawHistory.current.push(preSnapshot, "Interpolate slices");
       emitHistory();
       try { nv.refreshDrawing(true); } catch (_e) { /* redraw is best-effort */ }
       if (result.filled > 0) {
@@ -265,7 +268,7 @@ export function createDrawingApi(ctx, {
         }
       }
       if (mutated) {
-        drawHistory.current.push(preSnapshot);
+        drawHistory.current.push(preSnapshot, "Interpolate all");
         emitHistory();
         try { nv.refreshDrawing(true); } catch (_e) { /* redraw is best-effort */ }
       }
@@ -391,7 +394,7 @@ export function createDrawingApi(ctx, {
           });
           return false;
         }
-        drawHistory.current.push(preSnapshot);
+        drawHistory.current.push(preSnapshot, "Load mask into drawing");
         lastDraws.current = [];
         emitHistory();
         nv.setDrawingEnabled(true);
@@ -434,10 +437,48 @@ export function createDrawingApi(ctx, {
         if (mask[i] && after[i]) { after[i] = 0; n += 1; }
       }
       nv.drawBitmap.set(after);
-      if (n > 0) drawHistory.current.push(rleEncode(before));
+      if (n > 0) drawHistory.current.push(rleEncode(before), "Quality-check fix");
       try { nv.refreshDrawing(true); } catch (_e) {}
       emitHistory();
       return n;
+    },
+
+    // One previewed lqtpy fix (lqtpy 0.8.0 fix_plan): `added` / `removed` are
+    // mask files on the drawing's grid. Added voxels take the current pen's
+    // value, removed ones are cleared, as ONE undoable edit. The masks are read
+    // into bitmap order the same way removeVoxelsFromMask does (loadDrawing).
+    // Returns { added, removed } voxel counts, or null if a mask didn't fit.
+    applyFixMasks: async ({ added, removed }) => {
+      const nv = nvRef.current;
+      if (!nv?.drawBitmap) return null;
+      const before = nv.drawBitmap.slice();
+      const label = nv.opts?.penValue > 0 ? nv.opts.penValue : 1;
+      const read = async (file) => {
+        if (!file) return null;
+        const volume = await NVImage.loadFromFile({ file, name: file.name });
+        if (!nv.loadDrawing(volume) || nv.drawBitmap?.length !== before.length) throw new Error("grid");
+        return nv.drawBitmap.slice();
+      };
+      let add, del;
+      try {
+        add = await read(added);
+        del = await read(removed);
+      } catch (_e) {
+        if (nv.drawBitmap?.length === before.length) nv.drawBitmap.set(before);
+        try { nv.refreshDrawing(true); } catch (_e2) {}
+        return null;
+      }
+      const after = before.slice();
+      let nAdded = 0, nRemoved = 0;
+      for (let i = 0; i < after.length; i++) {
+        if (del?.[i] && after[i]) { after[i] = 0; nRemoved += 1; }
+        else if (add?.[i] && !after[i]) { after[i] = label; nAdded += 1; }
+      }
+      nv.drawBitmap.set(after);
+      if (nAdded || nRemoved) drawHistory.current.push(rleEncode(before), "Quality-check fix");
+      try { nv.refreshDrawing(true); } catch (_e) {}
+      emitHistory();
+      return { added: nAdded, removed: nRemoved };
     },
 
     // Move / turn / resize the drawing itself (Draw panel's position block).
@@ -471,7 +512,7 @@ export function createDrawingApi(ctx, {
       st.transform = t;
       try { nv.refreshDrawing(true); } catch (_e) {}
       if (!live) {
-        if (!sameBytes(st.gestureStart, out)) drawHistory.current.push(rleEncode(st.gestureStart));
+        if (!sameBytes(st.gestureStart, out)) drawHistory.current.push(rleEncode(st.gestureStart), "Move / turn / resize");
         st.gestureStart = null;
         emitHistory();
       }
@@ -508,7 +549,7 @@ export function createDrawingApi(ctx, {
       if (!nv) return;
       try {
         if (!nv.drawBitmap) return;
-        snapshotForUndo(); // clear is undoable
+        snapshotForUndo("Clear drawing"); // clear is undoable
         nv.drawBitmap.fill(0);
         nv.refreshDrawing(true);
         emitHistory();
@@ -565,10 +606,16 @@ export function createDrawingApi(ctx, {
       try {
         const bytes = await nv.saveImage({ filename: "", isSaveDrawing: true });
         if (!(bytes instanceof Uint8Array)) return null;
-        // niivue copies the base volume's header, and the bundled MNI template's
-        // qform disagrees with its sform by ~150 mm — so make them agree before
+        // niivue copies the base volume's header, and the MNI template seeded by
+        // builds before 0.6.0 has a qform ~150 mm off its sform (any scan can) — so make them agree before
         // the drawing leaves the app (see lib/niftiHeader.js).
         harmonizeQformWithSform(bytes);
+        // A base that was moved by hand (volumeApi.setBaseTransform): the
+        // drawing sits on its grid, so it must leave with the adjusted
+        // position in sform, qform AND voxel size — niivue only rewrites the
+        // sform rows.
+        const base = nv.volumes?.[0];
+        if (base?.__manuallyAdjusted) setNiftiAffine(bytes, base.getAffine());
         const compressed = await NVUtilities.compress(bytes, "gzip");
         return new Uint8Array(compressed);
       } catch (err) {
@@ -628,7 +675,7 @@ export function createDrawingApi(ctx, {
       const out = new Uint8Array(src.length);
       const nb6 = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];
 
-      snapshotForUndo(); emitHistory(); // morphology op is undoable
+      snapshotForUndo(op[0].toUpperCase() + op.slice(1)); emitHistory(); // morphology op is undoable
 
       if (op === "dilate") {
         out.set(src);
@@ -717,7 +764,7 @@ export function createDrawingApi(ctx, {
       // backs the true-3D Brush tool and right-drag erase (labelValue 0)
       // — see stampSphereAlongPath.
       const lab = Math.max(1, Math.min(255, Math.round(labelValue) || 1));
-      snapshotForUndo(); // sphere is undoable, mirrors a freehand stroke
+      snapshotForUndo("Sphere"); // sphere is undoable, mirrors a freehand stroke
       const painted = rasterizeSphere(centerMM, r, lab);
       if (!painted) { toast.error("Sphere fell outside the volume."); return false; }
       try { nv.refreshDrawing(true); } catch (_e) { /* redraw is best-effort */ }

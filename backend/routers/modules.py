@@ -15,7 +15,9 @@ from deps import *  # noqa: F401,F403 (shared config, models, helpers)
 import deps            # for deps.MODULE_ROOT, which tests/env may repoint
 import hashlib
 import importlib.util
+import platform as _platform
 import re
+import sys
 import stat as _stat
 import tarfile
 import threading
@@ -273,6 +275,30 @@ def _check(entry: dict):
     return _check_data(entry)
 
 
+def _requires(entry: dict) -> list:
+    """The ids a module's manifest entry says it needs installed first."""
+    return [r for r in entry.get("requires") or [] if isinstance(r, str) and r]
+
+
+def _missing_requires(mid: str, by_id: dict, present: dict) -> list:
+    """What `mid` needs, directly or through another module, that is not
+    installed, deepest first: the order to install them in. An id the manifest
+    doesn't have counts as missing; a cycle is walked once, never forever."""
+    out, seen = [], {mid}
+
+    def walk(m):
+        for r in _requires(by_id.get(m) or {}):
+            if r in seen:
+                continue
+            seen.add(r)
+            walk(r)
+            if not present.get(r):
+                out.append(r)
+
+    walk(mid)
+    return out
+
+
 def human_bytes(n) -> str:
     """Human-readable size for the UI ('673 MB', '1.2 GB')."""
     try:
@@ -297,11 +323,16 @@ def module_snapshot() -> dict:
 
     modules = []
     capabilities = {}
+    # Every module's own check first: `requires` needs to know about the others.
+    by_id = {e["id"]: e for e in manifest.get("modules") or [] if e.get("id")}
+    checks = {mid: _check(e) for mid, e in by_id.items()}
+    present = {mid: c[0] for mid, c in checks.items()}
     for entry in manifest.get("modules") or []:
         mid = entry.get("id")
         if not mid:
             continue
-        installed, missing = _check(entry)
+        installed, missing = checks[mid]
+        missing_requires = _missing_requires(mid, by_id, present)
         record = ledger.get(mid) or {}
         # `verified` is a hash claim, and hashing is explicitly off this path.
         # It is therefore true only when the installer recorded a successful
@@ -332,9 +363,12 @@ def module_snapshot() -> dict:
             # A capability is on only if EVERY module that unlocks it is
             # present (currently one module per capability, but ANDing is the
             # safe default should a capability ever need two).
-            capabilities[cap] = capabilities.get(cap, True) and installed
+            # A module whose own requirements are missing can't run yet.
+            capabilities[cap] = capabilities.get(cap, True) and installed and not missing_requires
 
         sources = entry.get("sources") or []
+        py_bytes = (sum(int(s.get("bytes") or 0) for s in _python_sources(entry))
+                    if mtype == "python-package" else 0)
         modules.append({
             "id": mid,
             "name": entry.get("name") or mid,
@@ -349,9 +383,16 @@ def module_snapshot() -> dict:
             # Install copies the installer's own copy (no download) when true.
             "bundledCopy": bool(_bundled_copy(entry)),
             "version": record.get("version") or entry.get("version"),
-            "bytes": entry.get("bytes") or 0,
-            "bytesHuman": human_bytes(entry.get("bytes")),
+            # A python-package module's download is this platform's pinned
+            # files, which differ per platform (the manifest's `bytes` is one).
+            "bytes": py_bytes or entry.get("bytes") or 0,
+            "bytesHuman": human_bytes(py_bytes or entry.get("bytes")),
             "unlocks": unlocks,
+            # Modules this one needs first; those of them (and of theirs) not
+            # installed, in install order; installed modules that need this one.
+            "requires": _requires(entry),
+            "missingRequires": missing_requires,
+            "requiredBy": [o for o, e in by_id.items() if present[o] and mid in _requires(e)],
             "installed": installed,
             "verified": verified,
             "missing": missing,
@@ -416,6 +457,8 @@ def module_snapshot() -> dict:
             "notInstallableReason": (
                 None if mtype in ("data", "slot")
                 or (mtype == "python-package" and _python_sources(entry))
+                else f"Not available on this computer yet: no files are pinned for {_platform_tag()}."
+                if _pinned_sources(entry)
                 else "Python-package modules are not installable from the app yet."
             ),
         })
@@ -893,27 +936,37 @@ def _install_from_dir(entry: dict, src: Path, items: list) -> list:
 
 # === Ledger ===================================================================
 
+# Every ledger change is read-modify-write, from install threads and request
+# handlers at once: without this, two concurrent installs/removals lose a row.
+_LEDGER_LOCK = threading.RLock()
+
+
+def _update_ledger(change):
+    """Apply change(ledger) under the lock and write it back atomically.
+    `change` returns False to skip the write (nothing changed)."""
+    with _LEDGER_LOCK:
+        ledger = _load_ledger()
+        if change(ledger) is False:
+            return
+        _atomic_json(_ledger_path(), {"schemaVersion": 1, "modules": ledger})
+
+
 def _write_ledger(module_id: str, entry: dict, files: list, verified: bool):
     """Record a successful install. Written atomically (tmp + os.replace) so a
     concurrent reader never sees a partial ledger."""
-    path = _ledger_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    ledger = _load_ledger()
-    ledger[module_id] = {
-        "id": module_id,
-        "version": entry.get("version"),
-        "verified": bool(verified),
-        "installedAt": datetime.now(timezone.utc).isoformat(),
-        "files": files,
-    }
-    _atomic_json(path, {"schemaVersion": 1, "modules": ledger})
+    def change(ledger):
+        ledger[module_id] = {
+            "id": module_id,
+            "version": entry.get("version"),
+            "verified": bool(verified),
+            "installedAt": datetime.now(timezone.utc).isoformat(),
+            "files": files,
+        }
+    _update_ledger(change)
 
 
 def _drop_ledger(module_id: str):
-    ledger = _load_ledger()
-    if ledger.pop(module_id, None) is None:
-        return
-    _atomic_json(_ledger_path(), {"schemaVersion": 1, "modules": ledger})
+    _update_ledger(lambda ledger: ledger.pop(module_id, None) is not None)
 
 
 def _atomic_json(path: Path, payload: dict):
@@ -1046,6 +1099,36 @@ def module_by_id(mid: str, snapshot: dict = None):
     return next((m for m in snap["modules"] if m["id"] == mid), None)
 
 
+def _names(ids: list, snap: dict) -> str:
+    names = [(module_by_id(i, snap) or {}).get("name") or i for i in ids]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _refuse_missing_requires(module_id: str):
+    """Install order: a module that needs others goes in after them. The store
+    offers to install them first ("Install both"); any other caller is told which."""
+    snap = module_snapshot()
+    m = module_by_id(module_id, snap) or {}
+    need = m.get("missingRequires") or []
+    if need:
+        raise HTTPException(status_code=409, detail={
+            "error": "requires", "requires": need,
+            "message": (f"{m.get('name') or module_id} needs {_names(need, snap)} first. "
+                        f"Install {'it' if len(need) == 1 else 'them'}, then try again.")})
+
+
+def _refuse_if_required(module_id: str):
+    """Removal order: never take a module out from under an installed one that needs it."""
+    snap = module_snapshot()
+    m = module_by_id(module_id, snap) or {}
+    users = m.get("requiredBy") or []
+    if users:
+        raise HTTPException(status_code=409, detail={
+            "error": "required", "requiredBy": users,
+            "message": (f"{_names(users, snap)} {'needs' if len(users) == 1 else 'need'} "
+                        f"{m.get('name') or module_id}. Remove {'it' if len(users) == 1 else 'them'} first.")})
+
+
 # === Endpoints ================================================================
 
 @router.get("/modules")
@@ -1135,7 +1218,7 @@ async def sideload_module(module_id: str, file: UploadFile = File(...)):
             "error": "archive rejected: it would write outside the module root",
             "reason": str(e),
         })
-    snap = module_snapshot()
+    snap = await run_in_threadpool(module_snapshot)
     return {
         "ok": True,
         "id": module_id,
@@ -1248,7 +1331,7 @@ async def slot_install(module_id: str, req: SlotInstallRequest):
             "reason": str(e),
         })
 
-    snap = module_snapshot()
+    snap = await run_in_threadpool(module_snapshot)
     return {
         "ok": True,
         "id": module_id,
@@ -1269,20 +1352,18 @@ def _write_slot_ledger(module_id: str, entry: dict, mode: str,
     a slot is validated structurally, never hashed, and claiming otherwise would
     put an unearned hash claim in the ledger.
     """
-    path = _ledger_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    ledger = _load_ledger()
-    ledger[module_id] = {
-        "id": module_id,
-        "version": entry.get("version"),
-        "verified": False,
-        "installedAt": datetime.now(timezone.utc).isoformat(),
-        "files": files,
-        "slotMode": mode,
-        "slotPath": str(slot_path),
-        "slotRel": slot_rel,
-    }
-    _atomic_json(path, {"schemaVersion": 1, "modules": ledger})
+    def change(ledger):
+        ledger[module_id] = {
+            "id": module_id,
+            "version": entry.get("version"),
+            "verified": False,
+            "installedAt": datetime.now(timezone.utc).isoformat(),
+            "files": files,
+            "slotMode": mode,
+            "slotPath": str(slot_path),
+            "slotRel": slot_rel,
+        }
+    _update_ledger(change)
 
 
 def _remove_payload(path: Path) -> str:
@@ -1351,7 +1432,7 @@ async def _uninstall_slot(module_id: str, entry: dict):
 
     if record.get("slotMode") == "link":
         _drop_ledger(module_id)
-        snap = module_snapshot()
+        snap = await run_in_threadpool(module_snapshot)
         return {
             "ok": True,
             "id": module_id,
@@ -1399,7 +1480,7 @@ async def _uninstall_slot(module_id: str, entry: dict):
         return freed, removed, failed, disposition
 
     freed, removed, failed, disposition = await run_in_threadpool(_work)
-    snap = module_snapshot()
+    snap = await run_in_threadpool(module_snapshot)
     return {
         "ok": not failed,
         "id": module_id,
@@ -1561,6 +1642,8 @@ async def uninstall_module(module_id: str):
     # and a `link` install has nothing under the root to delete at all, so they
     # get their own guard rather than being forced through _uninstall_guard's
     # resolve_entry()/installTo assumptions.
+    _manifest_entry(module_id)                  # 404 for an unknown id, before anything else
+    _refuse_if_required(module_id)
     if (_manifest_entry(module_id).get("type") or "data") == "slot":
         return await _uninstall_slot(module_id, _require_slot_module(module_id))
     if (_manifest_entry(module_id).get("type") or "data") == "python-package":
@@ -1596,7 +1679,7 @@ async def uninstall_module(module_id: str):
         return freed, removed, failed, disposition
 
     freed, removed, failed, disposition = await run_in_threadpool(_work)
-    snap = module_snapshot()
+    snap = await run_in_threadpool(module_snapshot)
     return {
         "ok": not failed,
         "id": module_id,
@@ -1663,24 +1746,40 @@ def _job_dir(job_id: str) -> Path:
     return _jobs_root() / job_id
 
 
-def _set_job(job_id: str, /, **fields):
+# status.json is read-modify-written by the install thread and by the cancel
+# endpoint; one lock keeps a late write from undoing the other's.
+_STATUS_LOCK = threading.RLock()
+
+
+def _set_job(job_id: str, /, unless_done: bool = False, **fields):
     """Merge `fields` into the job's status.json. Atomic (tmp + os.replace) so
     the poller never reads a half-written file — same pattern as
-    worker_common.make_set_status and the summary/dissect jobs."""
-    d = _jobs_root() / job_id
-    path = d / "status.json"
-    current = {}
+    worker_common.make_set_status and the summary/dissect jobs. With
+    unless_done, a job that has already finished is left as it is."""
+    path = _jobs_root() / job_id / "status.json"
+    with _STATUS_LOCK:
+        try:
+            current = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            current = {}
+        if unless_done and current.get("done"):
+            return current
+        current.update(fields)
+        current["updatedAt"] = time.time()
+        try:
+            _atomic_json(path, current)
+        except OSError:
+            logger.warning("module job %s: could not write status", job_id)
+        return current
+
+
+def _job_done(job_id: str) -> bool:
+    """Has the job finished? A job with no readable status counts as finished."""
     try:
-        current = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        current = {}
-    current.update(fields)
-    current["updatedAt"] = time.time()
-    try:
-        _atomic_json(path, current)
-    except OSError:
-        logger.warning("module job %s: could not write status", job_id)
-    return current
+        return bool(json.loads((_jobs_root() / job_id / "status.json")
+                               .read_text(encoding="utf-8")).get("done"))
+    except (OSError, ValueError):
+        return True
 
 
 def _cancelled(job_id: str) -> bool:
@@ -1808,10 +1907,35 @@ def _run_install_job(job_id: str, module_id: str, entry: dict, url: str, src: Pa
 # and the rest of the archive are ignored.
 # deps.add_installed_python_modules then puts that folder on sys.path.
 # tools/scripts/pin_python_modules.py writes the pins.
+#
+# A compiled wheel serves one platform, so the pin script tags it with the
+# platform it was resolved for ("platform": "win_amd64" / "macosx_arm64" /
+# "macosx_x86_64"); pure-Python files carry no tag and serve every platform.
 
-def _python_sources(entry: dict) -> list:
+def _platform_tag() -> str:
+    """This machine, in the terms of a pinned source's `platform` tag."""
+    if sys.platform == "win32":
+        return "win_amd64"
+    if sys.platform == "darwin":
+        return "macosx_arm64" if _platform.machine() == "arm64" else "macosx_x86_64"
+    return f"{sys.platform}_{_platform.machine()}"
+
+
+def _pinned_sources(entry: dict) -> list:
     return [s for s in entry.get("sources") or []
             if s.get("type") in ("wheel", "sdist") and s.get("url") and s.get("sha256")]
+
+
+def _python_sources(entry: dict) -> list:
+    """The pinned files this machine installs: the untagged ones plus those
+    tagged for its platform. Empty when the module pins platform-specific
+    wheels but none for this platform: it isn't available here."""
+    pinned = _pinned_sources(entry)
+    tagged = [s for s in pinned if s.get("platform")]
+    mine = [s for s in tagged if s["platform"] == _platform_tag()]
+    if tagged and not mine:
+        return []
+    return [s for s in pinned if not s.get("platform")] + mine
 
 
 def _extract_sdist(archive: Path, folders: list, boundary: Path):
@@ -1979,12 +2103,11 @@ async def _uninstall_python_module(module_id: str, entry: dict):
     # mark it: off the import path now (new workers stop seeing it), removed
     # when MRLatte next starts (finish_pending_removals). Still one click.
     if _loaded_from(target):
-        ledger = _load_ledger()
-        ledger[module_id] = {**ledger[module_id], "pendingRemoval": True}
-        _atomic_json(_ledger_path(), {"schemaVersion": 1, "modules": ledger})
+        _update_ledger(lambda ledger: ledger.__setitem__(
+            module_id, {**ledger[module_id], "pendingRemoval": True}))
         if str(target) in sys.path:
             sys.path.remove(str(target))
-        snap = module_snapshot()
+        snap = await run_in_threadpool(module_snapshot)
         return {"ok": True, "id": module_id, "disposition": "on-restart", "removed": [],
                 "failed": [],
                 "message": "In use this session: it will be removed the next time MRLatte starts.",
@@ -2006,7 +2129,7 @@ async def _uninstall_python_module(module_id: str, entry: dict):
         return size, disposition
 
     freed, disposition = await run_in_threadpool(_work)
-    snap = module_snapshot()
+    snap = await run_in_threadpool(module_snapshot)
     return {"ok": True, "id": module_id, "disposition": disposition, "removed": [str(target)],
             "failed": [], "bytesFreed": freed, "bytesFreedHuman": human_bytes(freed),
             "module": module_by_id(module_id, snap), "capabilities": snap["capabilities"]}
@@ -2056,6 +2179,8 @@ class InstallRequest(BaseModel):
 async def install_module(module_id: str, body: Optional[InstallRequest] = None):
     """Start a download+install job. Returns { job_id } — poll
     /api/modules/jobs/{job_id} for progress."""
+    _manifest_entry(module_id)                  # 404 for an unknown id, before anything else
+    _refuse_missing_requires(module_id)
     if (_manifest_entry(module_id).get("type") or "data") == "python-package":
         return _start_wheel_install(module_id, _manifest_entry(module_id))
     entry = _require_data_module(module_id)
@@ -2072,12 +2197,18 @@ async def install_module(module_id: str, body: Optional[InstallRequest] = None):
     # sha256 for is refused at request time, not hundreds of MB later.
     _require_hashes(_plan_or_400(entry))
     job_id = str(uuid.uuid4())
+    # One install per module at a time (python packages have _PY_INSTALLING):
+    # two would write the same .part files. Checked and reserved in one step.
+    with _JOB_LOCK:
+        running = _JOB_BY_MODULE.get(module_id)
+        if running and not _job_done(running):
+            raise HTTPException(status_code=409,
+                                detail=f"'{module_id}' is already being installed")
+        _JOB_BY_MODULE[module_id] = job_id
     (_jobs_root() / job_id).mkdir(parents=True, exist_ok=True)
     _set_job(job_id, job_id=job_id, module=module_id, url=url, stage="queued",
              progress=0.0, bytes_done=0, bytes_total=entry.get("bytes") or 0,
              done=False, error=None, startedAt=time.time())
-    with _JOB_LOCK:
-        _JOB_BY_MODULE[module_id] = job_id
     threading.Thread(target=_run_install_job,
                      args=(job_id, module_id, entry, url, src),
                      name=f"module-install-{module_id}", daemon=True).start()
@@ -2116,5 +2247,8 @@ async def cancel_module_job(module_id: str, job_id: Optional[str] = None):
         pass
     with _JOB_LOCK:
         _JOB_CANCELLED.add(jid)
-    _set_job(jid, stage="cancelling")
+    # Re-checked under the status lock: the job may have finished since the
+    # read above, and "cancelling" must not overwrite its final state.
+    if _set_job(jid, unless_done=True, stage="cancelling").get("stage") != "cancelling":
+        raise HTTPException(status_code=409, detail=f"job {jid} has already finished")
     return {"ok": True, "id": module_id, "job_id": jid}

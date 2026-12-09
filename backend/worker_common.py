@@ -16,8 +16,14 @@ import threading
 import time
 from pathlib import Path
 
-import numpy as np
-import nibabel as nib
+try:
+    import numpy as np
+except ImportError:  # viewer-only build without the NumPy module: see core_packages.py
+    from core_packages import np
+try:
+    import nibabel as nib
+except ImportError:
+    from core_packages import nib
 
 import atlas_labels
 
@@ -144,6 +150,54 @@ def extra_sys_path_for_worker():
 _INTERPOLATION_ORDER = {"continuous": 3, "linear": 1, "nearest": 0}
 
 
+def _scipy_resampling():
+    """(scipy.linalg, scipy.ndimage.affine_transform), or None when SciPy is
+    not installed. SciPy is the optional `python-scipy` module, not part of the
+    core install; without it only 'nearest' works (see _affine_nearest)."""
+    try:
+        from scipy import linalg
+        from scipy.ndimage import affine_transform
+    except ImportError:
+        return None
+    return linalg, affine_transform
+
+
+def _affine_nearest(data, matrix, offset, output_shape, output, cval):
+    """numpy-only stand-in for `scipy.ndimage.affine_transform(order=0,
+    mode='constant')`, used when SciPy is absent. Every call site resamples
+    with 'nearest', so the core install needs nothing more.
+
+    Must give the same voxels as SciPy, ties included (1 mm <-> 2 mm grids put
+    centres exactly on .5): tests/test_resample_parity.py compares the two on
+    every geometry case, random grids and the shipped atlases. What it copies
+    from SciPy's C code: a source coordinate is matrix @ index + offset (a 1-D
+    matrix is a per-axis zoom), it is rounded with floor(c + 0.5), and a voxel
+    whose coordinate is outside [0, n - 1] gets `cval` (SciPy's constant mode
+    tests the coordinate itself, so -0.25 is outside although it rounds to 0). Done one output
+    slab at a time, so a 2 mm brain grid costs a few MB, not a few hundred."""
+    m = np.asarray(matrix, dtype=np.float64)
+    off = np.asarray(offset, dtype=np.float64)
+    n = data.shape
+    _nx, ny, nz = output_shape
+    jj, kk = np.meshgrid(np.arange(ny, dtype=np.float64), np.arange(nz, dtype=np.float64), indexing="ij")
+    for i in range(output_shape[0]):
+        if m.ndim == 1:
+            # SciPy sends a 1-D matrix to zoom_shift with shift = offset / zoom
+            # and computes (index + shift) * zoom: same maths as index * zoom +
+            # offset, different last bit, and that decides ties.
+            sh = off / m
+            coords = (np.full(jj.shape, (i + sh[0]) * m[0]), (jj + sh[1]) * m[1], (kk + sh[2]) * m[2])
+        else:
+            coords = tuple(m[d, 0] * i + m[d, 1] * jj + m[d, 2] * kk + off[d] for d in range(3))
+        inside = np.ones(jj.shape, dtype=bool)
+        for d in range(3):
+            inside &= (coords[d] >= 0) & (coords[d] <= n[d] - 1)
+        idx = [np.floor(c + 0.5).astype(np.intp) for c in coords]
+        out = np.full(jj.shape, cval, dtype=output.dtype)
+        out[inside] = data[idx[0][inside], idx[1][inside], idx[2][inside]]
+        output[i] = out
+
+
 class BoundingBoxError(ValueError):
     """Target grid's field of view contains none of the source data."""
 
@@ -222,13 +276,24 @@ def resample_to_img(source_img, target_img, interpolation="continuous",
                     (this implementation never aliases the source data and
                     always takes the real resampling path).
     """
-    from scipy import linalg
-    from scipy.ndimage import affine_transform
-
     if interpolation not in _INTERPOLATION_ORDER:
         raise ValueError(
             f"interpolation must be one of {tuple(_INTERPOLATION_ORDER)}.\n"
             f" Got '{interpolation}' instead.")
+    scipy_parts = _scipy_resampling()
+    if scipy_parts is None and interpolation != "nearest":
+        raise ImportError(
+            f"resample_to_img: interpolation='{interpolation}' needs SciPy, which is "
+            "not installed. Install the SciPy module, or resample with 'nearest'.")
+    if scipy_parts is not None:
+        linalg, affine_transform = scipy_parts
+    else:
+        # numpy's inverse can differ from SciPy's in the last bit on some
+        # affines; the parity tests check that no voxel moves because of it.
+        linalg = np.linalg
+
+        def affine_transform(src, matrix, offset, output_shape, output, cval, order):
+            _affine_nearest(src, matrix, offset, output_shape, output, cval)
 
     affine = np.asarray(source_img.affine)
     source_shape = source_img.shape
@@ -351,21 +416,31 @@ def ho_overlap(atlas_dir, dm_img, dm_data, atlas_nii_name, atlas_labels_name):
 
     labels = atlas_labels.name_map(atlas_labels.read_labels_or_empty(labels_path))
 
+    # Every label counted in one pass over the volume, not one full scan per
+    # label (AAL's 166 labels: 1.7 s -> 0.18 s, same rows; tests/
+    # test_overlap_fast_paths.py). Label ids are positive, so a voxel valued
+    # outside 0..top matches none of them.
+    top = max(labels, default=0)
+    keep = (a >= 0) & (a <= top)
+    ids = a[keep]
+    dens = dm_data[keep]
+    region_n = np.bincount(ids, minlength=top + 1)
+    hit_n = np.bincount(ids[dens > 0], minlength=top + 1)
+    dens_n = np.bincount(ids, weights=dens, minlength=top + 1)
+
     rows = []
-    dm_nonzero = dm_data > 0
     for label_id, region_name in labels.items():
-        region_mask = (a == label_id)
-        hit_voxels = int(np.sum(region_mask & dm_nonzero))
+        hit_voxels = int(hit_n[label_id])
         if hit_voxels == 0:
             continue
-        region_voxels = int(np.sum(region_mask))
+        region_voxels = int(region_n[label_id])
         rows.append({
             "label":              label_id,
             "name":               region_name,
             "region_voxels":      region_voxels,
             "hit_voxels":         hit_voxels,
             "pct_region":         round(100 * hit_voxels / max(region_voxels, 1), 1),
-            "streamline_density": int(dm_data[region_mask].sum()),
+            "streamline_density": int(dens_n[label_id]),
         })
     rows.sort(key=lambda r: r["hit_voxels"], reverse=True)
     return rows
@@ -382,7 +457,10 @@ def tracts4d_overlap(atlas_dir, dm_img, dm_data, atlas_nii_name, atlas_labels_na
     labels_path = atlas_dir / atlas_labels_name
     if not atlas_path.exists() or not labels_path.exists():
         return []
-    atlas_img = nib.load(str(atlas_path))
+    # keep_file_open: the frames are read one by one below, and without it each
+    # read reopens the .nii.gz and decompresses it from the start (HCP842's 80
+    # frames: 36 s -> 1.4 s).
+    atlas_img = nib.load(str(atlas_path), keep_file_open=True)
     if atlas_img.ndim != 4:
         return []
     X, Y, Z, T = atlas_img.shape
@@ -390,19 +468,22 @@ def tracts4d_overlap(atlas_dir, dm_img, dm_data, atlas_nii_name, atlas_labels_na
     dens_img = resample_to_img(dm_img, ref3d, interpolation='nearest',
                                 copy_header=False, force_resample=True)
     dens = np.asarray(dens_img.dataobj, dtype=int)
-    dm_nonzero = dens > 0
+    # Test each frame at the dissection's own voxels only, not the whole
+    # volume (HCP1065: 2.1 s -> 0.25 s of counting).
+    touched = np.nonzero(dens > 0)
+    touched_dens = dens[touched]
 
     labels = atlas_labels.name_map(atlas_labels.read_labels_or_empty(labels_path))
 
     dataobj = atlas_img.dataobj
     rows = []
     for t in range(T):
-        mask_t = np.asanyarray(dataobj[..., t]) > 0
-        hit = mask_t & dm_nonzero
+        frame = np.asanyarray(dataobj[..., t])
+        hit = frame[touched] > 0
         hit_voxels = int(hit.sum())
         if hit_voxels == 0:
             continue
-        region_voxels = int(mask_t.sum())
+        region_voxels = int(np.count_nonzero(frame > 0))
         label_id = t + 1
         rows.append({
             "label":              label_id,
@@ -410,7 +491,7 @@ def tracts4d_overlap(atlas_dir, dm_img, dm_data, atlas_nii_name, atlas_labels_na
             "region_voxels":      region_voxels,
             "hit_voxels":         hit_voxels,
             "pct_region":         round(100 * hit_voxels / max(region_voxels, 1), 1),
-            "streamline_density": int(dens[hit].sum()),
+            "streamline_density": int(touched_dens[hit].sum()),
         })
     rows.sort(key=lambda r: r["hit_voxels"], reverse=True)
     return rows
@@ -496,22 +577,48 @@ def target_filtered_with_progress(streamlines, affine, mask, set_status, stage,
     include=True))` (DIPY's per-streamline inclusion filter) that reports real
     progress via set_status as each chunk completes.
 
-    Result is IDENTICAL to the unchunked call: target() tests each streamline
-    independently (order-independent, no cross-streamline state), and chunks
-    are sliced off `streamlines` in order and concatenated in the same order —
-    so this is a pure progress-reporting refactor, not a behavior change.
+    Result is IDENTICAL to target(): the same voxel mapping
+    (dipy.tracking.utils._mapping_to_voxel / _to_voxel_coordinates), the same
+    ValueError for a point outside the mask, the same streamline objects in
+    the same order. Only the loop moved: target() maps and tests one
+    streamline at a time in Python; here a chunk's points are mapped and
+    tested in one numpy pass and the hits summed per streamline (S35, 479k
+    streamlines: 3.5 s -> 0.9 s).
     """
-    from dipy.tracking.utils import target  # local: dipy is a heavy, worker-only dep
+    from nibabel.streamlines import ArraySequence  # local: worker-only dep
 
     total = len(streamlines)
     selected = []
     if total == 0:
         return selected
+    inv = np.linalg.inv(np.array(affine, dtype=float))
+    lin_T = inv[:3, :3].T.copy()
+    offset = inv[:3, 3] + 0.5
+    mask = np.array(mask, dtype=bool, copy=True)
     chunk_size = max(1, -(-total // n_chunks))  # ceil(total / n_chunks)
     done = 0
     for start in range(0, total, chunk_size):
         chunk = streamlines[start:start + chunk_size]
-        selected.extend(target(chunk, affine, mask, include=True))
+        if isinstance(chunk, ArraySequence):
+            points, lengths = chunk.get_data(), np.asarray(chunk._lengths, dtype=np.intp)
+        else:
+            lengths = np.array([len(s) for s in chunk], dtype=np.intp)
+            points = np.concatenate(chunk) if lengths.sum() else np.empty((0, 3), np.float32)
+        hits = np.zeros(len(points), dtype=bool)
+        if len(points):
+            ind = np.dot(points, lin_T)
+            ind += offset
+            if ind.min().round(decimals=6) < 0:
+                raise ValueError("streamlines points are outside of target_mask")
+            ind = ind.astype(np.intp)
+            try:
+                hits = mask[ind[:, 0], ind[:, 1], ind[:, 2]]
+            except IndexError as e:
+                raise ValueError("streamlines points are outside of target_mask") from e
+        ends = np.concatenate([[0], np.cumsum(hits, dtype=np.int64)])
+        stops = np.cumsum(lengths)
+        keep = (ends[stops] - ends[stops - lengths]) > 0
+        selected.extend(chunk[i] for i in np.flatnonzero(keep))
         done = min(start + chunk_size, total)
         frac = done / total
         set_status(stage, lo + (hi - lo) * frac, f"{message_prefix} {done:,}/{total:,}…")
@@ -519,7 +626,7 @@ def target_filtered_with_progress(streamlines, affine, mask, set_status, stage,
 
 
 # ── Cross-request atlas caching ──────────────────────────────────────────────
-# Workers are spawned fresh per request (asyncio.create_subprocess_exec), so an
+# Workers are spawned fresh per request (subprocess.run / Popen in a thread), so an
 # in-process cache alone never helps across requests — but nib.load() itself is
 # cheap for atlases (small files, and NiBabel lazy-loads .nii/.nii.gz via an
 # ArrayProxy). The real per-request cost this doesn't touch is the 673 MB

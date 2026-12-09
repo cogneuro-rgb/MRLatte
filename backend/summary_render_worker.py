@@ -297,5 +297,7 @@ if __name__ == "__main__":
     except Exception as e:  # noqa: BLE001
         import traceback
         traceback.print_exc()
-        print(json.dumps({"ok": False, "error": str(e)}), flush=True)
+        # main() pointed sys.stdout at stderr; the error belongs on the real
+        # stdout, the JSON channel the parent reads.
+        print(json.dumps({"ok": False, "error": str(e)}), file=sys.__stdout__, flush=True)
         sys.exit(1)

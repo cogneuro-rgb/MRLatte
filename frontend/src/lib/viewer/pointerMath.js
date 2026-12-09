@@ -9,11 +9,10 @@
  * mouse blocking, StrictMode-sensitive cleanup) is NOT touched by this
  * extraction and stays inline in NiivueViewer's main effect.
  *
- * @param {object} ctx  viewer context; uses nvRef, toolModeRef, brushRadiusRef,
- *                      brushModeRef.
+ * @param {object} ctx  viewer context; uses nvRef, toolModeRef, brushRadiusRef.
  */
 export function createPointerMath(ctx) {
-  const { nvRef, toolModeRef, brushRadiusRef, brushModeRef } = ctx;
+  const { nvRef, toolModeRef, brushRadiusRef } = ctx;
 
   // True while the Brush tool is active (regardless of 2D/3D mode).
   // The brush tool uses our own custom pointer pipeline in both modes, so

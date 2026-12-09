@@ -7,8 +7,8 @@ import { useEffect } from "react";
 //
 // `handlers` is a map of `key -> () => void`. Keys are matched
 // case-insensitively against `event.key`; a few aliases are normalized
-// (arrows, +/-, ?). Modifier combos aren't needed here — the app's only
-// modifier shortcut (Ctrl+scroll zoom) lives on the wheel handler.
+// (arrows, +/-, ?). Modifier combos aren't handled here: Ctrl+scroll zoom is
+// on the wheel handler, and Ctrl+K / Ctrl+Z have their own key listeners.
 //
 // `captureKeys` (default []) opt in a subset of `handlers`' keys to a
 // SEPARATE capture-phase listener that also stops propagation. Needed for
@@ -19,17 +19,22 @@ import { useEffect } from "react";
 // (this listener's step plus niivue's own). Every other key stays on the
 // plain bubble-phase listener below, which must NOT stop propagation — niivue's
 // own H/J/K/L crosshair keys and M drag-mode key rely on it running last.
+/** Is the user typing in this element (a field or contentEditable)? Then a
+ *  key is text, not a shortcut. Shared by every keyboard handler in the app. */
+export function isTypingTarget(t) {
+  const tag = t?.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || !!t?.isContentEditable;
+}
+
 export function useKeyboardShortcuts(handlers, { enabled = true, captureKeys = [] } = {}) {
   useEffect(() => {
     if (!enabled) return;
-    const isTypingTarget = (t) => {
-      const tag = t?.tagName;
-      return tag === "INPUT" || tag === "TEXTAREA" || t?.isContentEditable;
-    };
     // A focused ARIA separator (e.g. the sidebar's drag handle) owns its own
     // arrow-key handling per the APG separator pattern — let its onKeyDown
-    // run instead of stealing ArrowLeft/ArrowRight for frame-stepping.
-    const ownsArrowKeys = (t) => !!t?.closest?.('[role="separator"]');
+    // run instead of stealing ArrowLeft/ArrowRight for frame-stepping. So does
+    // a slider's knob or its readout's steppers: their arrows step the value,
+    // and must not move the slice as well (feel test).
+    const ownsArrowKeys = (t) => !!t?.closest?.('[role="separator"], [role="slider"], [role="spinbutton"], .num-edit');
 
     const onKey = (e) => {
       if (isTypingTarget(e.target) || ownsArrowKeys(e.target)) return;

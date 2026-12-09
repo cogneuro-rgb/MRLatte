@@ -28,7 +28,8 @@ from nilearn.datasets import fetch_surf_fsaverage
 
 ATLAS_DIR = "data/modules/atlases"
 MNI_PATH = os.path.join(ATLAS_DIR, "mni152", "mni152.nii.gz")
-REPORT_PATH = "/app/scripts/benson_validation_report.txt"
+# Next to this script, where the backend reads it (deps.VALIDATION_REPORT).
+REPORT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "benson_validation_report.txt")
 
 # Sampling controls
 N_DEPTH = 11                  # samples along WM→pial line per vertex

@@ -32,6 +32,7 @@ import os
 import re
 import shutil
 import tempfile
+import threading
 from pathlib import Path
 
 import atlas_labels
@@ -61,14 +62,26 @@ class AtlasError(ValueError):
 # Paths
 # --------------------------------------------------------------------------- #
 
+# Set by a compute worker to the atlas_dir its parent passed in, so it never
+# imports deps at all (FastAPI and the app config: ~0.7 s per LNM job).
+_atlas_dir_override: Path | None = None
+
+
+def set_atlas_dir(path) -> None:
+    global _atlas_dir_override
+    _atlas_dir_override = Path(path) if path else None
+
+
 def atlas_dir() -> Path:
     """Absolute path to the atlas root, resolved fresh on every call.
 
     `deps.ATLAS_DIR` is bound at import, so a module-level copy here would go
-    stale whenever a test or the launcher repoints deps.MODULE_ROOT. Same lazy
-    `import deps` trick as lnm_backend.atlas_dir_path(), for the same reason:
-    deps pulls in FastAPI, which a compute worker has no reason to load.
+    stale whenever a test or the launcher repoints deps.MODULE_ROOT. deps is
+    imported lazily: it pulls in FastAPI, which a compute worker has no reason
+    to load (a worker calls set_atlas_dir instead).
     """
+    if _atlas_dir_override is not None:
+        return _atlas_dir_override
     import deps
     return Path(deps.ATLAS_DIR)
 
@@ -108,6 +121,11 @@ def is_valid_id(atlas_id: str) -> bool:
 
 def state_path() -> Path:
     return atlas_dir() / STATE_FILENAME
+
+
+# Order, hidden and checksums are each read-modify-written by request handlers
+# and the catalog-install thread; this keeps one update from dropping another.
+_STATE_LOCK = threading.RLock()
 
 
 def _atomic_json(path: Path, payload) -> None:
@@ -327,28 +345,31 @@ def set_order(order) -> list:
     wanted = [str(a) for a in (order or []) if a in known]
     seen = set(wanted)
     wanted.extend(a for a in known if a not in seen)
-    state = load_state()
-    state["order"] = wanted
-    save_state(state)
+    with _STATE_LOCK:
+        state = load_state()
+        state["order"] = wanted
+        save_state(state)
     return wanted
 
 
 def set_hidden(atlas_id: str, hidden: bool) -> None:
     d = require(atlas_id)
-    state = load_state()
-    current = set(state["hidden"])
-    if hidden:
-        current.add(d["id"])
-    else:
-        current.discard(d["id"])
-    state["hidden"] = sorted(current)
-    save_state(state)
+    with _STATE_LOCK:
+        state = load_state()
+        current = set(state["hidden"])
+        if hidden:
+            current.add(d["id"])
+        else:
+            current.discard(d["id"])
+        state["hidden"] = sorted(current)
+        save_state(state)
 
 
 def record_checksums(atlas_id: str, checksums: dict) -> None:
-    state = load_state()
-    state["checksums"][atlas_id] = dict(checksums or {})
-    save_state(state)
+    with _STATE_LOCK:
+        state = load_state()
+        state["checksums"][atlas_id] = dict(checksums or {})
+        save_state(state)
 
 
 _PATCHABLE = ("name", "short", "description", "colormap", "opacity",
@@ -435,11 +456,12 @@ def remove(atlas_id: str) -> dict:
     freed = d.get("bytes", 0)
     method = _trash_tree(folder)
 
-    state = load_state()
-    state["order"] = [a for a in state["order"] if a != d["id"]]
-    state["hidden"] = [a for a in state["hidden"] if a != d["id"]]
-    state["checksums"].pop(d["id"], None)
-    save_state(state)
+    with _STATE_LOCK:
+        state = load_state()
+        state["order"] = [a for a in state["order"] if a != d["id"]]
+        state["hidden"] = [a for a in state["hidden"] if a != d["id"]]
+        state["checksums"].pop(d["id"], None)
+        save_state(state)
     return {"id": d["id"], "removed": method, "bytesFreed": freed}
 
 

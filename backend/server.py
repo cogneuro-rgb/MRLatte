@@ -43,6 +43,15 @@ warnings.filterwarnings(
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    # The installed app passes its process id: the backend stops itself if the
+    # app is force-quit or crashes (parent_watch). Nothing without the variable.
+    try:
+        import parent_watch
+        if parent_watch.start_from_env():
+            logging.getLogger(__name__).info("watching the app process %s", os.environ.get("MRLATTE_PARENT_PID"))
+    except Exception as exc:  # noqa: BLE001 — never fail startup on this
+        logging.getLogger(__name__).warning("app watch not started: %s", exc)
+
     # Prune stale dissection results on real server startup only. This used to
     # run as an import side effect in deps.py, which meant any `import server`
     # — a test, a lint, an editor's autocomplete — permanently deleted every
@@ -118,6 +127,27 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
+# Viewer-only build: numpy/nibabel (python-numpy), SciPy and lqtpy can all be
+# missing. A feature that needs one answers 503 and names the module to install,
+# instead of a bare 500 (core_packages.py). Other import errors are real bugs
+# and stay 500s.
+_MODULE_NAMES = {"python-numpy": "NumPy and NiBabel", "python-scipy": "SciPy", "lqtpy": "LQTpy"}
+
+
+@app.exception_handler(ModuleNotFoundError)
+async def _needs_a_module(request, exc):  # noqa: ANN001
+    from core_packages import PROVIDED_BY, missing_package
+    package = missing_package(exc)
+    if package is None:
+        raise exc
+    module_id = PROVIDED_BY[package]
+    # `detail` stays a sentence: every panel already shows a string detail as is.
+    return JSONResponse(status_code=503, content={
+        "detail": (f"This needs the {_MODULE_NAMES[module_id]} module, which is not installed. "
+                   "Install it from the module store."),
+        "error": "requires", "requires": [module_id], "package": package,
+    })
+
 api_router = APIRouter(prefix="/api")
 for _r in (status_router, modules_router, validation_router, dicom_router,
            longitudinal_router, tracts_router, lnm_router, summary_router,
@@ -125,8 +155,10 @@ for _r in (status_router, modules_router, validation_router, dicom_router,
     api_router.include_router(_r)
 app.include_router(api_router)
 
-_cors_origins = os.environ.get('CORS_ORIGINS', '').split(',')
-_allow_credentials = bool(_cors_origins and _cors_origins != [''])
+_cors_origins = [o.strip() for o in os.environ.get('CORS_ORIGINS', '').split(',') if o.strip()]
+# Only explicit origins get credentials: CORS_ORIGINS=* used to turn them on
+# with a wildcard, which Starlette then answers by echoing ANY origin back.
+_allow_credentials = bool(_cors_origins) and "*" not in _cors_origins
 
 app.add_middleware(
     CORSMiddleware,
@@ -139,8 +171,7 @@ app.add_middleware(
     # Custom response headers must be explicitly exposed so the browser lets
     # JavaScript read them (allow_headers only governs request headers).
     expose_headers=["X-Registration-Metric", "X-Same-Grid", "X-Changed-Voxel-Pct",
-                    "X-Input-Streamlines", "X-Output-Streamlines",
-                    "X-Dissect-Selected", "X-Dissect-Input"],
+                    "X-Input-Streamlines", "X-Output-Streamlines"],
 )
 
 # Atlases resolve under the module root (MRLATTE_MODULE_ROOT), which is outside

@@ -5,7 +5,7 @@
 // resolveLesionAtlasMetrics below. PDF/text rendering is done in the renderer
 // (data is already in-memory; no backend round-trip for that part).
 
-import { affineDet3, computeAtlasOverlap, getDims } from "@/lib/volumeAnalysis";
+import { affineDet3, computeAtlasOverlap, getDims, voxToMM } from "@/lib/volumeAnalysis";
 import {
   computeVoxelCounts, affectedSet, mergeRanges, classifyHemifield, buildSummary,
 } from "@/lib/retinotopyAnalysis";
@@ -45,15 +45,7 @@ export function computeLesionVolume(lesionVol) {
   const voxMM3 = Math.abs(affineDet3(lesionVol.matRAS));
   const mm3 = count * voxMM3;
   let centroidMM = null;
-  if (count > 0) {
-    const M = lesionVol.matRAS;
-    const ci = cx / count, cj = cy / count, ck = cz / count;
-    centroidMM = [
-      M[0] * ci + M[4] * cj + M[8] * ck + M[12],
-      M[1] * ci + M[5] * cj + M[9] * ck + M[13],
-      M[2] * ci + M[6] * cj + M[10] * ck + M[14],
-    ];
-  }
+  if (count > 0) centroidMM = voxToMM(lesionVol, [cx / count, cy / count, cz / count]);
   return { voxelCount: count, mm3, cm3: mm3 / 1000, centroidMM };
 }
 
@@ -140,10 +132,7 @@ async function computeViaJsEngine({ lesionVol, atlases, reason, fallbackReason }
  * @param {object} args
  * @param {File|Blob|null} [args.lesionFile]  lesion NIfTI to upload for lqtpy.
  *   Without one, lqtpy can't be reached at all — this resolves via the JS
- *   engine (marked as a fallback) whenever `lesionVol` is available. This is
- *   the path OneClickSummaryPanel's still-unmigrated call takes today (task
- *   note: One-Click Summary is migrated separately, so its call to
- *   buildLesionReportModel below doesn't pass a lesionFile).
+ *   engine (marked as a fallback) whenever `lesionVol` is available.
  * @param {object|null} [args.lesionVol]  NiiVue NVImage, for the JS engine
  *   (dev toggle, fallback, or lqtpy's lesion-file-less callers) and always
  *   used to build lesion_stats' analogue when the JS engine runs.
@@ -331,14 +320,12 @@ export async function resolveReportFragments({ lesionFile, atlasIds = [], thresh
  * attribution }] — optional polar/eccen maps (cortical Benson and/or the
  * white-matter template) the caller has ALREADY loaded. `lesionFile` is the
  * lesion NIfTI to upload for the lqtpy engine (see resolveLesionAtlasMetrics);
- * omit it to force the JS-engine fallback path (OneClickSummaryPanel's call
- * below does this today — its migration to lqtpy is a separate task).
+ * omit it to force the JS-engine fallback path.
  *
  * Async: lqtpy is a network round trip, and the JS-engine fallback still runs
  * the same triple-nested voxel loops as before — yielding a macrotask between
  * the heaviest steps keeps the UI (and the caller's "running" indicator)
- * responsive throughout. Callers must `await` this (see
- * LesionReportPanel.generate() and OneClickSummaryPanel.buildOverlapModel()).
+ * responsive throughout. Callers must `await` this (ReportPanel does).
  *
  * Retinotopy is untouched by the engine migration: it stays entirely local
  * JS (buildRetinotopyFinding), computed here exactly as before.

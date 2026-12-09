@@ -1,0 +1,114 @@
+# Builds and tests the Linux AppImage (x64), alongside the Windows and macOS
+# builds: tools/build/assemble-bundle.sh (the bundle, the same script as on
+# macOS), yarn dist:linux (the AppImage), tools/build/linux-smoke-test.sh
+# (backend, packaging, launch and quit) and tools/build/ui-smoke.mjs (the
+# window itself: 2D and 3D drawn, a file opened like a double-click, a drawing
+# saved, a report made; screenshots attached to the run). The app steps run on
+# a virtual display (xvfb).
+#
+# The AppImage is attached to each run as an artifact (kept 14 days).
+name: Linux build
+
+on:
+  # Every push, except ones that only touch documentation.
+  push:
+    branches: [macos, main]
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The backend suite on every push. It used to run only in the macOS build,
+  # whose path filter (Mac minutes are expensive) leaves out backend/*.py, so
+  # a backend change was never tested in CI. Same install as that job.
+  backend-tests:
+    name: Backend tests (Linux)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install the dev environment
+        run: python -m pip install -r backend/requirements.txt -r backend/requirements-frozen.txt -r backend/requirements-lqtpy.txt httpx
+      - name: pytest
+        working-directory: backend
+        run: python -m pytest tests -q
+
+  build:
+    name: AppImage (x64)
+    # 22.04: the oldest supported runner, so nothing is built against a newer
+    # glibc than the wheels' floor (2.28) needs.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # 22: the on-screen test uses its built-in WebSocket.
+          node-version: 22
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+
+      - name: System tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends rsync file xvfb wmctrl
+
+      - name: Cache pinned downloads
+        uses: actions/cache@v4
+        with:
+          path: tools/build/downloads
+          key: downloads-linux-x64-${{ hashFiles('tools/build/assemble-bundle.sh') }}
+
+      - name: Assemble the bundle
+        run: bash tools/build/assemble-bundle.sh --arch x64
+
+      - name: Smoke test the bundle
+        run: bash tools/build/linux-smoke-test.sh bundle
+
+      - name: Package the AppImage
+        working-directory: frontend
+        run: yarn dist:linux
+
+      - name: Smoke test the app
+        run: xvfb-run -a -s "-screen 0 1280x800x24" bash tools/build/linux-smoke-test.sh app
+
+      # One retry with a fresh app; a pass on retry still warns on the run's page.
+      - name: On-screen test
+        env:
+          UI_SMOKE_RETRIES: "1"
+        run: xvfb-run -a -s "-screen 0 1280x800x24" node tools/build/ui-smoke.mjs ../MRLatte-build/electron/linux-unpacked/mrlatte ui-shots
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-shots-linux-x64
+          path: ui-shots
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # upload-artifact only takes paths inside the workspace; the build output
+      # sits beside the repo (package.json directories.output).
+      # With the AppImage: electron-builder's update file (an AppImage has no
+      # separate .blockmap).
+      - name: Collect the AppImage
+        run: |
+          mkdir -p dist
+          cp ../MRLatte-build/electron/MRLatte-*-linux-*.AppImage dist/
+          cp ../MRLatte-build/electron/latest-linux.yml dist/ 2>/dev/null || true
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MRLatte-linux-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14

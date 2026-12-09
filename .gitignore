@@ -53,7 +53,7 @@
 .yarn/install-state.gz
 /.next/
 /.pnp
-/build/downloads/
+/tools/build/downloads/
 /coverage
 /out/
 Untitled*.md

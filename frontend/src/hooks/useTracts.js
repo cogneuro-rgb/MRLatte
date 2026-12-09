@@ -70,6 +70,19 @@ export function useTracts({
   setTractRender,
 }) {
   // ===== Tract files (.trk/.tck/.trx) =====
+  // The load in progress, so Cancel can stop it (owner, inbox 25 Nov: a large
+  // .trk took too long). The server's subsampling is aborted; parsing in the
+  // page can't be interrupted, so its result is thrown away when it lands.
+  const loadRef = useRef(null);
+  const cancelTractLoad = () => {
+    const load = loadRef.current;
+    if (!load) return;
+    load.cancelled = true;
+    load.abort.abort();
+    loadRef.current = null;
+    setTractLoading(null);
+    toast.info("Tract loading cancelled", { description: load.name });
+  };
   const handleTractUpload = async (file) => {
     const viewer = viewerRef.current;
     if (!viewer) return;
@@ -80,7 +93,11 @@ export function useTracts({
     const id = `tract-${Date.now()}`;
     const rgba = TRACT_RGB_PALETTE[tractLayers.length % TRACT_RGB_PALETTE.length];
     const colorByDirection = lower.endsWith(".trk") || lower.endsWith(".tck") || lower.endsWith(".trx");
-    setTractLoading({ name: file.name, phase: "Reading file…" });
+    const load = { name: file.name, cancelled: false, abort: new AbortController() };
+    loadRef.current?.abort.abort();
+    loadRef.current = load;
+    const progress = (phase) => { if (!load.cancelled) setTractLoading({ name: file.name, phase }); };
+    progress("Reading file…");
     setTractLoadError(null);
     try {
       // Files too large for the in-browser parser are decimated server-side
@@ -88,7 +105,7 @@ export function useTracts({
       let fileToLoad = file;
       let subsampled = false;
       if (file.size > TRACT_CLIENT_MAX_BYTES) {
-        setTractLoading({ name: file.name, phase: "Checking server…" });
+        progress("Checking server…");
         if (!(await tractSubsampleAvailable())) {
           setTractLoadError({
             name: file.name,
@@ -97,20 +114,22 @@ export function useTracts({
           });
           return;
         }
-        setTractLoading({ name: file.name, phase: "Subsampling on server…" });
+        progress("Subsampling on server…");
         try {
-          fileToLoad = await subsampleTract(file);
+          fileToLoad = await subsampleTract(file, undefined, load.abort.signal);
           subsampled = true;
         } catch (e) {
-          setTractLoadError({ name: file.name, message: e?.message || "Server subsampling failed" });
+          if (!load.cancelled) setTractLoadError({ name: file.name, message: e?.message || "Server subsampling failed" });
           return;
         }
+        if (load.cancelled) return;
       }
       const mesh = await viewer.addMeshFromFile(fileToLoad, {
         rgba255: rgba, opacity: 1.0, name: id, colorByDirection,
-        onProgress: (phase) => setTractLoading({ name: file.name, phase }),
-        onError: (message) => setTractLoadError({ name: file.name, message }),
+        onProgress: progress,
+        onError: (message) => { if (!load.cancelled) setTractLoadError({ name: file.name, message }); },
       });
+      if (mesh && load.cancelled) { viewer.removeMesh?.(id); return; }
       if (mesh) {
         // colorMode drives niivue's fiberColor: "direction" -> Local
         // (per-segment DTI RGB), "palette" -> Global (the pre-existing
@@ -123,7 +142,7 @@ export function useTracts({
         const sizeLabel = `${(file.size / 1024).toFixed(1)} KB`;
         setTractLayers((p) => [
           ...p,
-          { id, name: `Tract · ${file.name}`, visible: true, opacity: 1.0,
+          { id, name: file.name, visible: true, opacity: 1.0,
             color: `rgb(${rgba[0]},${rgba[1]},${rgba[2]})`,
             colorMode: colorByDirection ? "direction" : "palette",
             solidColor: "#c8c8c8",
@@ -142,7 +161,7 @@ export function useTracts({
         toast.success("Tract loaded", { description: file.name });
       }
     } finally {
-      setTractLoading(null);
+      if (loadRef.current === load) { loadRef.current = null; setTractLoading(null); }
     }
   };
   // 3-way tract color mode. "solid" additionally needs the chosen
@@ -265,6 +284,7 @@ export function useTracts({
 
   return {
     handleTractUpload,
+    cancelTractLoad,
     handleTractColorMode,
     handleTractSolidColor,
     handleTractOpacity,

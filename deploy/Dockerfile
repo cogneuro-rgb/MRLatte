@@ -22,7 +22,8 @@ WORKDIR /app
 COPY backend/requirements.txt ./backend/requirements.txt
 RUN pip install --no-cache-dir -r backend/requirements.txt
 
-# Backend code + offline scripts (server.py references /app/scripts/... paths).
+# Backend code + offline scripts (the validation endpoints read their output;
+# VALIDATION_DIR / VALIDATION_REPORT below point there).
 COPY backend/ ./backend/
 COPY tools/scripts/ ./scripts/
 # Built frontend (served as static at '/').
@@ -32,8 +33,9 @@ COPY --from=frontend /fe/build ./frontend/build
 COPY data/modules/atlases ./frontend/build/atlases
 
 ENV STATIC_DIR=/app/frontend/build \
-    LESION_DIR=/data/lesions \
     ATLAS_DIR=/app/frontend/build/atlases \
+    VALIDATION_DIR=/app/scripts/validation_plots \
+    VALIDATION_REPORT=/app/scripts/benson_validation_report.txt \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app/backend

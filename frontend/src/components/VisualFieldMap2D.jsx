@@ -1,9 +1,10 @@
 import React, { useState, useMemo, useRef, forwardRef, useImperativeHandle } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { donutArcPath } from "@/lib/svgArc";
+import { donutArcPath, polarToXY } from "@/lib/svgArc";
 import { Slider } from "@/components/ui/slider";
 import { EditableNumber } from "@/components/ui/editable-number";
 import { ThresholdFooter } from "./PolarAngleDisc";
+import { downloadBlob } from "@/lib/download";
 
 // Polar-angle-360 color stops at evenly-spaced angles (matching COLORMAP_STOPS in PolarAngleDisc).
 const PA_STOPS = [
@@ -34,11 +35,6 @@ function interpolatePA(angleDeg) {
 
 // SVG path for a pie-slice (center → arc → back to center).
 // Angles: 0° = top, clockwise (same convention as donutArcPath / PolarAngleDisc).
-function polarToXY(cx, cy, r, deg) {
-  const a = ((deg - 90) * Math.PI) / 180;
-  return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
-}
-
 function pieSlicePath(cx, cy, r, startDeg, endDeg) {
   const span = Math.min(endDeg - startDeg, 359.999);
   const eDeg = startDeg + span;
@@ -109,16 +105,7 @@ async function exportVisualFieldMap2DPng(svgEl, baseLabel) {
   const canvas = await rasterizeVfMapSvgToCanvas(serializeSvg(svgEl));
   if (!canvas) return;
   canvas.toBlob((blob) => {
-    if (!blob) return;
-    const url = URL.createObjectURL(blob);
-    try {
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${(baseLabel || "cortical_retinotopy").replace(/[^a-z0-9]+/gi, "_").toLowerCase()}.png`;
-      a.click();
-    } finally {
-      URL.revokeObjectURL(url);
-    }
+    if (blob) downloadBlob(blob, `${(baseLabel || "cortical_retinotopy").replace(/[^a-z0-9]+/gi, "_").toLowerCase()}.png`);
   }, "image/png");
 }
 

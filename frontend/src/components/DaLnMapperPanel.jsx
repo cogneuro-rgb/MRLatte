@@ -22,7 +22,8 @@ import { RunningIndicator } from "@/components/RunningIndicator";
 import { useJobPoll } from "@/hooks/useJobPoll";
 import { buildStageSteps } from "@/lib/jobStages";
 import { toast } from "sonner";
-import { MAX_DEFAULT_NAME_LEN, stripNiftiExt, truncateName } from "@/lib/nameUtils";
+import { stripNiftiExt, truncateName } from "@/lib/nameUtils";
+import { ensureOk } from "@/lib/http";
 
 const FILE_LABELS = {
   spec_net: "specificity net",
@@ -140,7 +141,7 @@ export const DaLnMapperPanel = ({
   // panel left "Compute Network Map" greyed out until the user ALSO picked
   // that same (often only) lesion from a dropdown that defaults to the
   // "— or pick loaded lesion —" placeholder — it read as "LNM is broken".
-  // OneClickSummaryPanel already resolves its lesion this way
+  // ReportPanel already resolves its lesion this way
   // (`selLesionId || lesionLayers[0]?.id`); this matches it.
   const effLesionId = selLesionId || lesionLayers[0]?.id || "";
 
@@ -154,7 +155,7 @@ export const DaLnMapperPanel = ({
   // correct "which lesion mask is this LNM run based on" value.
   const deriveDefaultActivationName = () => {
     const lesionName = stripNiftiExt(getFile()?.name);
-    return lesionName ? truncateName(`Network of ${lesionName}`) : "Lesion Network Map";
+    return lesionName ? truncateName(`Network of ${lesionName}`) : "Lesion network map";
   };
 
   const useDrawing = async () => {
@@ -319,33 +320,39 @@ export const DaLnMapperPanel = ({
     setSavingActivation(true);
     try {
       const resp = await fetch(lnmResultUrl(relPath));
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      await ensureOk(resp);
       const blob = await resp.blob();
       const name = activationSaveName.trim() || deriveDefaultActivationName();
       const file = new File([blob], `${name}.nii.gz`, { type: "application/gzip" });
       const id = await onSaveActivation(file, name);
-      if (!id) { toast.error("Save failed"); return; }
+      if (!id) {
+        toast.error("Couldn't save the network map", {
+          description: "The viewer couldn't open the saved map. Try Save again; if it keeps failing, run the mapping again.",
+        });
+        return;
+      }
       if (overlayLoaded) {
         try { viewerRef.current?.removeVolume?.(overlayIdRef.current); } catch (_e) { /* best-effort */ }
         setOverlayLoaded(false);
       }
       setActivationSaved(true);
-      toast.success("Saved to Activation Maps", { description: name });
+      toast.success("Saved to Activation maps", { description: name });
     } catch (e) {
-      toast.error("Save failed", { description: e?.message });
+      toast.error("Couldn't save the network map", { description: e?.message });
     } finally {
       setSavingActivation(false);
     }
   };
 
   // ── Poll the running LNM job (hooks/useJobPoll.js) ──────────────────────────
-  // Mirrors OneClickSummaryPanel's poll loop. The compute is unchanged — it
+  // Mirrors ReportPanel's poll loop. The compute is unchanged — it
   // runs as a background job now, so we poll status.json for a progress bar
   // (the permutation phase fills 0→100%), then consume the final worker result
   // (status.result) exactly as the old single-await did.
   const { job, setJob, busy, cancelling, cancel: handleCancel } = useJobPoll({
     statusFn: lnmStatus,
     cancelFn: cancelLnm,
+    notifyLabel: "Lesion network mapping",
     onCancelled: () => toast.info("Lesion network mapping cancelled"),
     onError: (s) => toast.error("Lesion network mapping failed", { description: s.error }),
     onDone: async (s) => {
@@ -434,7 +441,7 @@ export const DaLnMapperPanel = ({
             ? "Backend server unavailable — start the backend and reload."
             : available?.bundle_present === false
               ? "Connectome bundle not found on server (set LNM_BUNDLE)."
-              : (available?.reason || "Degree Adjusted Lesion Networking unavailable.")}
+              : (available?.reason || "Degree-adjusted lesion network mapping is unavailable.")}
         </div>
       )}
 
@@ -485,6 +492,7 @@ export const DaLnMapperPanel = ({
               value={metric}
               onChange={(e) => setMetric(e.target.value)}
               className="w-28 bg-panel border border-border text-[12px] text-foreground px-2 py-1"
+              aria-label="Metric"
               data-testid="lnm-metric"
             >
               <option value="t">one-sample t</option>
@@ -618,7 +626,7 @@ export const DaLnMapperPanel = ({
           {onSaveActivation && (result?.files?.spec_net || result?.files?.thresh_cont) && (
             activationSaved ? (
               <div className="font-mono text-[11px] text-ok border border-border px-2 py-2 rounded-lg" data-testid="lnm-saved-notice">
-                Saved to Activation Maps — full threshold/colormap controls are there now.
+                Saved to Activation maps — full threshold/colormap controls are there now.
               </div>
             ) : (
               <div className="space-y-1.5">

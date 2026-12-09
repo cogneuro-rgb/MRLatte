@@ -59,13 +59,6 @@ export function toNameMap(regions) {
   return out;
 }
 
-/** `{value: [r,g,b]}` for the regions carrying an explicit colour. */
-export function toColorMap(regions) {
-  const out = {};
-  for (const r of regions || []) if (r.color) out[r.value] = r.color;
-  return out;
-}
-
 /**
  * Fetch and normalise an atlas's labels.
  *

@@ -45,18 +45,23 @@ code,
     }
 }
 
-/* Custom scrollbar for sidebar */
-.thin-scroll::-webkit-scrollbar {
+/* One slim scrollbar for every scrolling area (inbox 29 Oct: "not all scrolls
+   are the same style"). It used to be opt-in via .thin-scroll, so lists that
+   forgot the class showed the thick system bar. .thin-scroll stays on the
+   elements that carry it; it is simply redundant now. */
+::-webkit-scrollbar {
     width: 6px;
+    height: 6px;
 }
-.thin-scroll::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
     background: transparent;
 }
-.thin-scroll::-webkit-scrollbar-thumb {
+::-webkit-scrollbar-thumb {
     background: hsl(var(--edge));
     border-radius: 3px;
 }
-.thin-scroll::-webkit-scrollbar-thumb:hover {
+::-webkit-scrollbar-thumb:hover {
     background: hsl(var(--muted-foreground));
 }
 
@@ -75,8 +80,9 @@ code,
         --background: 30 5.9% 6.7%;
         --panel: 40 6.7% 8.8%;
         --panel-hover: 45 6.7% 11.8%;
-        /* Open collapsible section, pressed segment — one tier above hover. */
-        --panel-active: 36 6.3% 15.5%;
+        /* Pressed toggle or segment, count badge: clearly above hover and
+           card (15.5% read as unpressed on a card; inbox 2 Nov). */
+        --panel-active: 36 6.3% 20%;
         --foreground: 38 31.4% 93.1%;
         --card: 45 6.7% 11.8%;
         --card-foreground: 38 31.4% 93.1%;
@@ -312,7 +318,8 @@ code,
         border: 1px solid hsl(var(--border));
     }
     .seg > button {
-        min-height: 22px;
+        /* 24px: WCAG 2.2's minimum target size (2.5.8). */
+        min-height: 24px;
         padding: 0 8px;
         border-radius: 5px;
         font-size: 11.5px;
@@ -465,7 +472,7 @@ code,
     .tb-c {
         display: inline-grid;
         place-items: center;
-        width: 20px;
+        width: 24px; /* WCAG 2.2 minimum target size */
         height: 30px;
         margin-left: -3px;
         border-radius: 5px;
@@ -583,6 +590,9 @@ code,
 }
 .splash-ok {
     color: var(--sp-ok);
+}
+.splash-fail {
+    color: var(--sp-ac);
 }
 
 /* Niivue canvas should fill its parent */
@@ -736,6 +746,377 @@ canvas.niivue-canvas:focus-visible {
     to { background-size: 0% 2px; }
 }
 
+/* Preferences ▸ Transparency (hooks/useWindowLook.js): floating menus and
+   dialogs are frosted, the app showing blurred through them. Off under
+   Performance mode. (The window itself stopped being see-through on 12 Nov:
+   Windows left faint leftovers of what see-through areas had shown.) */
+:root:not([data-performance]) .popover,
+:root:not([data-performance]) [role="dialog"] {
+    background-color: hsl(var(--popover) / max(0.55, var(--frost-alpha, 1)));
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
+    backdrop-filter: blur(18px) saturate(1.2);
+}
+
+/* Preferences ▸ Sidebar order (SectionOrderList.jsx): the row being dragged
+   lifts above the others while they glide out of its way. */
+.section-order-row[data-dragging] {
+    position: relative;
+    z-index: 2;
+    box-shadow: var(--elev-2);
+    border-color: hsl(var(--edge));
+}
+
+/* First run (FirstRun.jsx): the app stays visible behind, blurred; each step
+   slides in from the side it comes from. No blur in Performance mode. */
+.first-run {
+    background: hsl(var(--background) / 0.35);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    animation: fr-fade 260ms ease-out both;
+}
+:root[data-performance] .first-run {
+    background: hsl(var(--background) / 0.85);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+.first-run-card { animation: fr-in 280ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.first-run-card.from-left { animation-name: fr-in-left; }
+@keyframes fr-fade { from { opacity: 0; } }
+@keyframes fr-in { from { opacity: 0; transform: translateX(28px); } }
+@keyframes fr-in-left { from { opacity: 0; transform: translateX(-28px); } }
+@media (prefers-reduced-motion: reduce) {
+    .first-run, .first-run-card { animation: none; }
+}
+
+/* Home screen (HomeScreen.jsx): over the viewer on a plain start, the
+   template dimmed and softly blurred behind it; no blur in Performance mode. */
+.home-screen {
+    background: hsl(var(--background) / 0.72);
+    -webkit-backdrop-filter: blur(14px) saturate(0.9);
+    backdrop-filter: blur(14px) saturate(0.9);
+    animation: fr-fade 220ms ease-out both;
+}
+:root[data-performance] .home-screen {
+    background: hsl(var(--background) / 0.85);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
+/* In a window under 1200 px the inspector floats over the viewer's right
+   edge instead of taking its width (sidebar + inspector would leave a sliver). */
+@media (max-width: 1199px) {
+    [data-testid="inspector"] {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 40;
+        box-shadow: var(--elev-2);
+    }
+    /* ...and the viewer toolbar wraps short of it, or the inspector covers
+       its right-hand buttons (8 of 23 at 1024 px). 320 px + the bar's 8 px. */
+    [data-testid="dashboard-root"]:has([data-testid="inspector"][data-home])
+        [data-testid="topbar"][aria-orientation="horizontal"] {
+        padding-right: 328px;
+    }
+}
+/* The inspector panel (lib/inspector.js): empty when its layer was removed. */
+.inspector-body:empty::before {
+    content: "That layer is gone. Select another one in the sidebar.";
+    display: block;
+    padding: 8px 4px;
+    font-size: 12.5px;
+    color: hsl(var(--muted-foreground));
+}
+
+/* Preferences ▸ General ▸ Spacing: compact (hooks/useWindowLook.js). Tighter
+   section rows, toolbar and layer cards; targets stay at least 28 px. */
+:root[data-density="compact"] nav[aria-label="Sections"] button[data-testid$="-toggle"][aria-expanded] {
+    height: 30px;
+}
+:root[data-density="compact"] [data-testid="topbar"] {
+    min-height: 40px;
+    padding: 4px 6px;
+}
+:root[data-density="compact"] [data-testid^="layer-"]:not([data-compact]) {
+    padding: 7px;
+}
+:root[data-density="compact"] nav[aria-label="Sections"] .space-y-2\.5 > * + * {
+    margin-top: 6px;
+}
+
+/* Brief effects over the viewer (lib/viewer/effects.js): marks in .fx-layer
+   above the canvas, never in the way of a click. Off with Preferences ▸ Visual
+   effects; effects.js also skips them under reduced motion. */
+.fx-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    overflow: hidden;
+    pointer-events: none;
+}
+.fx-bloom,
+.fx-ring {
+    position: absolute;
+    border-radius: 9999px;
+    pointer-events: none;
+}
+/* A new layer: a soft crema light spreading from the crosshair. */
+.fx-bloom {
+    background: radial-gradient(circle, hsl(var(--crema) / 0.55) 0%, hsl(var(--crema) / 0.22) 38%, transparent 70%);
+    animation: fx-bloom var(--fx-ms, 700ms) cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes fx-bloom {
+    from { transform: scale(0.12); opacity: 0.95; }
+    to { transform: scale(1); opacity: 0; }
+}
+/* A lesion with no findings: a thin ring closes in around it, then fades. */
+.fx-ring {
+    border: 1.5px solid hsl(var(--ok));
+    box-shadow: 0 0 10px hsl(var(--ok) / 0.55), inset 0 0 6px hsl(var(--ok) / 0.35);
+    animation: fx-ring var(--fx-ms, 900ms) cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes fx-ring {
+    0% { transform: scale(1.6); opacity: 0; }
+    35% { transform: scale(1); opacity: 1; }
+    70% { opacity: 1; }
+    100% { transform: scale(1); opacity: 0; }
+}
+/* A screenshot: one soft white flash over the viewer. */
+.fx-flash {
+    position: absolute;
+    inset: 0;
+    background: #fff;
+    animation: fx-flash 260ms ease-out both;
+}
+@keyframes fx-flash {
+    from { opacity: 0.55; }
+    to { opacity: 0; }
+}
+/* A freshly loaded scan develops from flat grey to full contrast. */
+.fx-develop {
+    animation: fx-develop 750ms ease-out both; /* 420 ms read as a flash (feel test) */
+}
+@keyframes fx-develop {
+    from { filter: contrast(0.15) brightness(1.15); }
+    to { filter: none; }
+}
+
+/* The Volumes / Analysis / Reference headings fade in when the default order
+   brings them back (the sections glide: hooks/useFlipReorder.js). */
+.sidebar-group { animation: sidebar-group-in 260ms ease-out both; }
+@keyframes sidebar-group-in { from { opacity: 0; } }
+:root[data-performance] .sidebar-group { animation: none; }
+@media (prefers-reduced-motion: reduce) { .sidebar-group { animation: none; } }
+
+/* Where a dragged panel will land (components/Movable.jsx DragOverlay). */
+/* The one preview of where a dragged panel lands: the box it will take, with
+   its name and where (owner, 27 Nov: "better previews", no second layer). */
+.dock-ghost {
+    position: fixed;
+    z-index: 90;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+    border: 2px solid hsl(var(--crema) / 0.85);
+    border-radius: 8px;
+    background: hsl(var(--crema) / 0.16);
+    box-shadow: inset 0 0 0 1px hsl(var(--background) / 0.5), 0 8px 28px -10px hsl(var(--crema) / 0.5);
+    transition: left 90ms ease-out, top 90ms ease-out, width 90ms ease-out, height 90ms ease-out;
+}
+.dock-ghost[data-tab] { background: hsl(var(--crema) / 0.24); }
+.dock-ghost[data-none] { background: hsl(var(--muted-foreground) / 0.08); border-style: dashed; border-color: hsl(var(--muted-foreground) / 0.5); }
+.dock-ghost-chip {
+    display: flex;
+    max-width: calc(100% - 12px);
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    background: hsl(var(--panel) / 0.92);
+    box-shadow: 0 0 0 1px hsl(var(--edge));
+    font-size: 12px;
+    font-weight: 600;
+    color: hsl(var(--foreground));
+    text-align: center;
+}
+.dock-ghost-where { font-size: 11px; font-weight: 400; color: hsl(var(--muted-foreground)); }
+.dock-ghost-hint { font-size: 10.5px; font-weight: 400; color: hsl(var(--subtle-foreground)); }
+@media (prefers-reduced-motion: reduce) { .dock-ghost { transition: none; } }
+
+/* A brief glow (lib/viewer/effects.js): a section whose module just installed,
+   a layer card just added or put back by Undo. One crema breath, then gone. */
+.glow-once {
+    animation: glow-once 0.9s ease-out both;
+}
+@keyframes glow-once {
+    0% { box-shadow: 0 0 0 0 hsl(var(--crema) / 0); }
+    22% { box-shadow: 0 0 0 2px hsl(var(--crema) / 0.55), 0 0 18px 2px hsl(var(--crema) / 0.3); }
+    100% { box-shadow: 0 0 0 0 hsl(var(--crema) / 0); }
+}
+
+/* Slider snap points (ui/slider.jsx `snaps`): a small notch on the track, and
+   one pulse of the knob when it lands on one. */
+.slider-snap {
+    position: absolute;
+    top: 50%;
+    width: 2px;
+    height: 6px;
+    margin-left: -1px;
+    transform: translateY(-50%);
+    border-radius: 1px;
+    background: hsl(var(--edge));
+    pointer-events: none;
+}
+.slider-knob[data-pulse="a"] { animation: knob-pulse-a 240ms ease-out; }
+.slider-knob[data-pulse="b"] { animation: knob-pulse-b 240ms ease-out; }
+@keyframes knob-pulse-a { 50% { transform: scale(1.35); } }
+@keyframes knob-pulse-b { 50% { transform: scale(1.35); } }
+
+/* A readout's up/down steppers (ui/editable-number.jsx): hidden until the
+   readout is hovered, and laid over the edge so nothing moves when they show. */
+.num-edit {
+    position: relative;
+}
+.num-steps {
+    position: absolute;
+    top: 50%;
+    right: -12px;
+    display: flex;
+    flex-direction: column;
+    transform: translateY(-50%);
+    opacity: 0;
+    transition: opacity 120ms ease-out;
+}
+.num-edit:hover .num-steps {
+    opacity: 1;
+}
+.num-steps > button {
+    display: grid;
+    place-items: center;
+    width: 11px;
+    height: 9px;
+    border-radius: 2px;
+    color: hsl(var(--muted-foreground));
+}
+.num-steps > button:hover {
+    color: hsl(var(--foreground));
+    background: hsl(var(--panel-hover));
+}
+
+/* Held Ctrl/Cmd: each button with a single-key shortcut shows its key
+   (hooks/useShortcutHints.js). */
+[data-shortcut] {
+    position: relative;
+}
+[data-shortcut]::after {
+    content: attr(data-shortcut);
+    position: absolute;
+    right: -3px;
+    bottom: -3px;
+    z-index: 30;
+    min-width: 14px;
+    padding: 0 3px;
+    border-radius: 4px;
+    background: hsl(var(--foreground));
+    color: hsl(var(--background));
+    font: 600 10px/14px ui-monospace, SFMono-Regular, Menlo, monospace;
+    text-align: center;
+    pointer-events: none;
+    animation: shortcut-in 120ms ease-out both;
+}
+@keyframes shortcut-in {
+    from { opacity: 0; transform: translateY(2px); }
+}
+/* A readout value that just changed (CrosshairInfo's region names): a quick
+   crossfade instead of a hard swap. */
+.fade-swap {
+    animation: fade-swap 180ms ease-out both;
+}
+@keyframes fade-swap {
+    from { opacity: 0.25; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .glow-once, .slider-knob[data-pulse], [data-shortcut]::after, .fade-swap { animation: none; }
+    .num-steps { transition: none; }
+}
+
+/* A step with no percentage to show (DICOM conversion, opening a series): a
+   short crema stripe sweeps across its segment. Still, half-filled, under
+   reduced motion. */
+.progress-indeterminate {
+    position: relative;
+    overflow: hidden;
+}
+.progress-indeterminate::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 45%;
+    border-radius: 9999px;
+    background: hsl(var(--crema));
+    animation: progress-sweep 1.2s ease-in-out infinite;
+}
+@keyframes progress-sweep {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(225%); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .progress-indeterminate::after {
+        animation: none;
+        width: 50%;
+        opacity: 0.6;
+    }
+}
+
+/* Sidebar tool buttons trade their words for icons when the sidebar is
+   squeezed (inbox 6 Nov: "better if there are icons only"), instead of
+   cutting the text off. The button itself is the container, so each one
+   decides from its own width. .fit-full is the label, .fit-short an optional
+   shorter one (where icons alone would be ambiguous). The button keeps the
+   full label as its title / aria-label. .fit-label-lg is for a long label,
+   with a middle step (.fit-mid) between the two. .fit-row does the same for
+   a row of intrinsic-width buttons, by the row's width. */
+.fit-label,
+.fit-label-lg,
+.fit-row {
+    container-type: inline-size;
+}
+.fit-short,
+.fit-mid {
+    display: none;
+}
+@container (max-width: 184px) {
+    .fit-label-lg .fit-full {
+        display: none;
+    }
+    .fit-label-lg .fit-mid {
+        display: inline;
+    }
+}
+@container (max-width: 96px) {
+    .fit-label-lg .fit-mid {
+        display: none;
+    }
+    .fit-label-lg .fit-short {
+        display: inline;
+    }
+}
+@container (max-width: 118px) {
+    .fit-label .fit-full {
+        display: none;
+    }
+    .fit-label .fit-short {
+        display: inline;
+    }
+}
+@container (max-width: 240px) {
+    .fit-row .fit-full {
+        display: none;
+    }
+}
+
 /* The toolbar's labels shorten as the viewer narrows: "Coronal" -> "Cor",
    icon-only buttons for 3D, Mosaic, Open and Save. */
 @container (max-width: 1060px) {
@@ -746,3 +1127,300 @@ canvas.niivue-canvas:focus-visible {
         display: inline;
     }
 }
+
+/* ===== A new look, first stage ===== */
+
+/* Frosted surface (readout chip, floating panels): the panel colour at
+   (1 - transparency) alpha (--frost-alpha, hooks/useWindowLook.js) over a 22px
+   blur, a hairline edge and the second elevation. Solid in Performance mode,
+   and when the system asks for reduced motion. */
+.frosted {
+    background-color: hsl(var(--panel) / var(--frost-alpha, 0.8));
+    -webkit-backdrop-filter: blur(22px) saturate(1.2);
+    backdrop-filter: blur(22px) saturate(1.2);
+    border: 1px solid hsl(var(--border));
+    box-shadow: var(--elev-2);
+}
+:root[data-performance] .frosted {
+    background-color: hsl(var(--panel));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    .frosted {
+        background-color: hsl(var(--panel));
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+    }
+}
+
+/* Readout numbers: fixed-width mono columns so names never shift as digits change. */
+.ro-num {
+    font-family: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+    font-variant-numeric: tabular-nums;
+    white-space: pre;
+}
+.ro-tag {
+    transition: opacity 160ms ease-out;
+}
+.ro-tag[data-faded] {
+    opacity: 0.15;
+}
+:root[data-performance] .ro-tag,
+:root[data-performance] .ro-tag[data-faded] {
+    transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+    .ro-tag { transition: none; }
+}
+
+/* Movable panels: the grip, the dock targets shown while dragging, a docked or
+   floating card. */
+.panel-grip {
+    cursor: grab;
+    touch-action: none;
+}
+.panel-grip:active { cursor: grabbing; }
+/* While dragging: a thin bar on each viewer edge a panel can dock to. */
+.dock-target {
+    position: fixed;
+    z-index: 89;
+    pointer-events: none;
+    border-radius: 2px;
+    background: hsl(var(--crema) / 0.35);
+}
+.dock-target[data-hot] {
+    background: hsl(var(--crema) / 0.9);
+}
+:root[data-performance] .dock-target { transition: none; }
+
+/* The layout tree (components/Movable.jsx DockTree): rows and columns of
+   tiles; the viewer is one. Docked panels and the viewer sit in one layer laid
+   over their tiles, so moving them never remounts them. */
+.dock-root { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+/* Each tile at the box lib/dockTree.js layoutTree gives it. */
+.dock-tile { position: absolute; display: flex; min-width: 0; min-height: 0; }
+.dock-layer { position: absolute; display: flex; min-width: 0; min-height: 0; }
+.dock-slot {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: hsl(var(--panel));
+}
+.dock-slot[data-flash] { animation: glow-once 0.9s ease-out both; }
+/* A tile: its tab bar and its body. */
+.dock-group { background: hsl(var(--panel)); }
+.dock-group-body { flex: 1 1 0; min-height: 0; min-width: 0; }
+.dock-tabbar {
+    display: flex;
+    height: 30px;
+    flex-shrink: 0;
+    align-items: stretch;
+    gap: 1px;
+    padding: 0 3px;
+    overflow: hidden;
+    border-bottom: 1px solid hsl(var(--border));
+    background: hsl(var(--background));
+    cursor: grab;
+    touch-action: none;
+}
+.dock-tab {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    max-width: 200px;
+    flex: 0 1 auto;
+    align-items: center;
+    gap: 6px;
+    padding: 0 6px 0 10px;
+    font-size: 12px;
+    color: hsl(var(--muted-foreground));
+    cursor: grab;
+    transition: background-color 120ms, color 120ms;
+}
+.dock-tab:hover { background: hsl(var(--panel-hover)); color: hsl(var(--foreground)); }
+.dock-tab[aria-selected="true"] {
+    background: hsl(var(--panel));
+    color: hsl(var(--foreground));
+    font-weight: 600;
+    box-shadow: inset 0 2px 0 hsl(var(--crema-line));
+}
+.dock-tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dock-tab-close {
+    display: grid;
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    place-items: center;
+    border-radius: 4px;
+    color: hsl(var(--subtle-foreground));
+    opacity: 0;
+}
+.dock-tab:hover .dock-tab-close, .dock-tab[aria-selected="true"] .dock-tab-close, .dock-tab-close:focus-visible { opacity: 1; }
+.dock-tab-close:hover { background: hsl(var(--panel-active)); color: hsl(var(--foreground)); }
+.dock-bar-btn {
+    display: grid;
+    width: 24px;
+    flex-shrink: 0;
+    place-items: center;
+    color: hsl(var(--subtle-foreground));
+}
+.dock-bar-btn:hover { color: hsl(var(--foreground)); background: hsl(var(--panel-hover)); }
+/* A collapsed tile: a strip of its panels' icons. */
+.dock-strip {
+    display: flex;
+    flex: 1 1 0;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    background: hsl(var(--background));
+    cursor: grab;
+}
+.dock-strip-btn {
+    display: grid;
+    width: 26px;
+    height: 26px;
+    flex-shrink: 0;
+    place-items: center;
+    border-radius: 6px;
+    color: hsl(var(--muted-foreground));
+}
+.dock-strip-btn:hover { background: hsl(var(--panel-hover)); color: hsl(var(--foreground)); }
+/* The line between two tiles (the clear seams, owner 27 Nov): drag to
+   resize, double-click to share equally. */
+.dock-sash {
+    position: absolute;
+    background: hsl(var(--background));
+    touch-action: none;
+}
+.dock-sash::after { content: ""; position: absolute; background: hsl(var(--edge)); transition: background-color 120ms; }
+.dock-sash-v { cursor: col-resize; }
+.dock-sash-v::after { top: 0; bottom: 0; left: 2px; width: 2px; }
+.dock-sash-h { cursor: row-resize; }
+.dock-sash-h::after { left: 0; right: 0; top: 2px; height: 2px; }
+.dock-sash:hover::after, .dock-sash:active::after { background: hsl(var(--crema-line)); }
+:root[data-panels-locked] .dock-sash { cursor: default; pointer-events: none; }
+:root[data-panels-locked] .panel-grip, :root[data-panels-locked] .dock-tabbar, :root[data-panels-locked] .dock-tab,
+:root[data-panels-locked] .dock-strip { cursor: default; }
+/* A docked section's body: in a slot wide enough, its blocks flow side by
+   side in columns instead of one tall stack (owner, 27 Nov). A section made
+   of one block marks the part that flows with data-flow. */
+.dock-body { container-type: inline-size; }
+@container (min-width: 560px) {
+    .dock-flow > * > :not(:has(> [data-flow]:only-child)),
+    .dock-flow [data-flow] {
+        columns: 260px;
+        column-gap: 16px;
+    }
+    .dock-flow > * > :not(:has(> [data-flow]:only-child)) > *,
+    .dock-flow [data-flow] > * {
+        margin-top: 0 !important;
+        margin-bottom: 10px;
+    }
+    /* A long block (a list) may continue in the next column, between its
+       rows, never through one. */
+    .dock-flow > * > :not(:has(> [data-flow]:only-child)) > * > *,
+    .dock-flow [data-flow] > * > * {
+        break-inside: avoid;
+    }
+}
+/* The sidebar's rows for sections docked or floating elsewhere. */
+.docked-group:not(:has([data-docked-row])) { display: none; }
+
+/* A floating card slides into its place (a snap, a clamp after the window
+   shrinks) unless it is being moved or resized; the line it snapped to shows
+   while it is. */
+.floating-card:not([data-busy]) {
+    transition: left 180ms cubic-bezier(0.2, 0.7, 0.2, 1), top 180ms cubic-bezier(0.2, 0.7, 0.2, 1),
+        width 180ms cubic-bezier(0.2, 0.7, 0.2, 1), height 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.snap-guide {
+    pointer-events: none;
+    background: hsl(var(--crema-line));
+}
+:root[data-performance] .floating-card { transition: none; }
+@media (prefers-reduced-motion: reduce) { .floating-card { transition: none !important; } }
+
+/* The toolbar docked left or right (owner, 10 Nov): one column of icons, the
+   groups stacked, the separators across; the expand button widens it to show
+   names. Its menus open beside it rather than under it. */
+.toolbar[data-vertical] {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: center;
+    width: 48px;
+    padding: 6px 4px;
+    gap: 4px;
+}
+.toolbar[data-vertical][data-expanded]:not([data-crowded]) {
+    width: 196px;
+    align-items: stretch;
+}
+.toolbar[data-vertical] .tb-seg {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+}
+.toolbar[data-vertical] .tb-sep {
+    width: 24px;
+    height: 1px;
+    margin: 2px auto;
+}
+.toolbar[data-vertical][data-expanded]:not([data-crowded]) .tb-sep { width: 100%; }
+/* Too many tools for the strip's height (lib/toolbarCrowding.js): two columns
+   of icons at a fixed width, the groups opened up so each tool can wrap. */
+.toolbar[data-vertical][data-crowded] {
+    width: 84px;
+    flex-wrap: wrap;
+    align-content: center;
+    column-gap: 2px;
+}
+.toolbar[data-vertical][data-crowded] .tb-seg { display: contents; }
+.toolbar[data-vertical][data-crowded] .tb-sep { width: 32px; }
+.toolbar[data-vertical] .tb-long { display: none; }
+.toolbar[data-vertical] .tb-short { display: none; }
+.toolbar[data-vertical] .tb-b { padding: 0; min-width: 32px; }
+.toolbar[data-vertical][data-expanded]:not([data-crowded]) .tb-long { display: inline; }
+.toolbar[data-vertical][data-expanded]:not([data-crowded]) .tb-b,
+.toolbar[data-vertical][data-expanded]:not([data-crowded]) .tb-i {
+    justify-content: flex-start;
+    width: 100%;
+    padding: 0 8px;
+}
+/* Icons only: a button with an icon drops its text and its chevron (MNI). */
+.toolbar[data-vertical]:not([data-expanded]:not([data-crowded])) .tb-b:has(svg) > span,
+.toolbar[data-vertical]:not([data-expanded]:not([data-crowded])) .tb-b > svg:not(:first-child) { display: none; }
+/* With names: an icon-only button shows its name (its accessible label). */
+.toolbar[data-vertical][data-expanded]:not([data-crowded]) .tb-i::after {
+    content: attr(aria-label);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* A text-only button (Ax, Cor, Sag) keeps its short name as its icon. */
+.toolbar[data-vertical]:not([data-expanded]:not([data-crowded])) .tb-b:not(:has(svg)) .tb-short { display: inline; }
+.toolbar[data-vertical] .popover {
+    top: 0;
+    margin-top: 0;
+}
+.toolbar[data-vertical][data-side="left"] .popover { left: calc(100% + 6px); right: auto; }
+.toolbar[data-vertical][data-side="right"] .popover { right: calc(100% + 6px); left: auto; }
+
+/* Narrow sidebar: the Draw mask brush radius is one compact row, "Brush radius"
+   shortened to "Radius" in a narrow sidebar (same container-query approach as .fit-label). */
+.radius-row { container-type: inline-size; }
+.radius-row .rr-short { display: none; }
+@container (max-width: 300px) {
+    .radius-row .rr-full { display: none; }
+    .radius-row .rr-short { display: inline; }
+}
+
+/* MRLatte's own title bar (Electron): a drag region, its controls excepted. */
+.app-titlebar { -webkit-app-region: drag; }
+.app-titlebar .no-drag,
+.app-titlebar button,
+.app-titlebar input { -webkit-app-region: no-drag; }

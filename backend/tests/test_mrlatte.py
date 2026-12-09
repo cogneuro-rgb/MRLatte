@@ -1,4 +1,4 @@
-"""Backend smoke + static atlas asset tests for MRLatte (iter 3).
+"""Backend smoke + static atlas asset tests for MRLatte.
 
 These are LIVE-SERVER integration tests: they need a backend already running and
 REACT_APP_BACKEND_URL pointing at it. Without that there is nothing to talk to,
@@ -26,31 +26,24 @@ if not _BASE_URL:
 
 BASE_URL = _BASE_URL.rstrip("/")
 
-# Iter 3 added 4 standard atlases (aal, harvard_oxford_cort, harvard_oxford_sub, juelich)
-# Paths are relative to the /atlases mount, which is grouped one folder per
-# atlas family (Phase 4b).
-ATLAS_FILES = [
-    ("mni152/mni152.nii.gz", 1_000_000),
-    ("wang2015/wang2015_prob.nii.gz", 50_000),
-    ("wang2015/wang2015_maxprob.nii.gz", 20_000),
-    ("benson14/benson14_polar_angle.nii.gz", 50_000),
-    ("benson14/benson14_eccentricity.nii.gz", 50_000),
-    ("benson14/benson14_visual_areas.nii.gz", 20_000),
-    ("misc/visual_areas_v1v5.nii.gz", 20_000),
-    ("aal/aal_atlas.nii.gz", 20_000),
-    ("harvard_oxford/harvard_oxford_cort.nii.gz", 20_000),
-    ("harvard_oxford/harvard_oxford_sub.nii.gz", 10_000),
-    ("juelich/juelich_atlas.nii.gz", 10_000),
-    ("destrieux/destrieux.nii.gz", 20_000),
-]
 
-LABEL_FILES = [
-    "aal/aal_labels.json",
-    "harvard_oxford/harvard_oxford_cort_labels.json",
-    "harvard_oxford/harvard_oxford_sub_labels.json",
-    "juelich/juelich_labels.json",
-    "destrieux/destrieux_labels.json",
-]
+def _installed_atlases():
+    """What the server says it has. The atlas set is user-managed (modules,
+    catalog, imports), so a hard-coded file list went stale with every
+    migration; the registry's own URLs are what the viewer loads."""
+    r = requests.get(f"{BASE_URL}/api/atlases", timeout=15)
+    assert r.status_code == 200, r.text
+    return r.json()["atlases"]
+
+
+GZIP = bytes([0x1F, 0x8B])
+NIFTI1 = (348).to_bytes(4, "little")
+NIFTI2 = (540).to_bytes(4, "little")
+
+
+def _is_nifti(head):
+    """gzip magic, or a raw NIfTI-1 (sizeof_hdr 348) / NIfTI-2 (540) header."""
+    return head[:2] == GZIP or head in (NIFTI1, NIFTI2)
 
 
 # === Backend API smoke ===
@@ -61,55 +54,27 @@ class TestApiSmoke:
         assert r.json().get("message") == "Hello World"
 
 
-# === Static atlas asset availability ===
+# === Static atlas assets, as the registry lists them ===
 class TestAtlasStatic:
-    @pytest.mark.parametrize("fname,min_size", ATLAS_FILES)
-    def test_atlas_volume_served(self, fname, min_size):
-        url = f"{BASE_URL}/atlases/{fname}"
-        r = requests.get(url, timeout=30)
-        assert r.status_code == 200, f"{fname} returned {r.status_code}"
-        assert len(r.content) >= min_size, f"{fname} too small: {len(r.content)}"
-        # Accept either gzip magic or raw NIfTI-1 header (348 = 0x015C little-endian).
-        # niivue auto-detects regardless of extension.
-        head = r.content[:4]
-        is_gzip = head[:2] == b"\x1f\x8b"
-        is_nifti1 = head == b"\x5c\x01\x00\x00"  # sizeof_hdr=348 LE
-        is_nifti2 = head == b"\x1c\x02\x00\x00"  # sizeof_hdr=540 LE (NIfTI-2)
-        assert is_gzip or is_nifti1 or is_nifti2, f"{fname} bad magic: {head.hex()}"
+    def test_template_served(self):
+        r = requests.get(f"{BASE_URL}/atlases/mni152/mni152.nii.gz", timeout=30)
+        assert r.status_code == 200 and len(r.content) >= 1_000_000
+        assert _is_nifti(r.content[:4])
 
-    @pytest.mark.parametrize("fname", LABEL_FILES)
-    def test_atlas_labels_json(self, fname):
-        url = f"{BASE_URL}/atlases/{fname}"
-        r = requests.get(url, timeout=15)
-        assert r.status_code == 200, f"{fname} returned {r.status_code}"
-        data = r.json()
-        assert isinstance(data, list) and len(data) > 0, f"{fname} not a non-empty list"
-        # validate shape of first entry
-        sample = data[0]
-        assert "index" in sample and "name" in sample, f"{fname} missing index/name keys"
-        assert isinstance(sample["index"], int)
-        assert isinstance(sample["name"], str) and len(sample["name"]) > 0
+    def test_every_installed_atlas_volume_is_served(self):
+        atlases = _installed_atlases()
+        assert atlases, "no atlases installed"
+        for a in atlases:
+            r = requests.get(f"{BASE_URL}{a['url']}", timeout=30)
+            assert r.status_code == 200, f"{a['id']}: {r.status_code}"
+            assert _is_nifti(r.content[:4]), f"{a['id']}: bad magic {r.content[:4].hex()}"
 
-    def test_old_wang_file_removed(self):
-        url = f"{BASE_URL}/atlases/wang2015/wang2015_visual_rois.nii.gz"
-        r = requests.get(url, timeout=15)
-        if r.status_code == 200:
-            assert r.content[:2] != b"\x1f\x8b"
-        else:
-            assert r.status_code in (404, 403)
-
-    def test_destrieux_labels_count(self):
-        """Iter 4: Destrieux atlas (FreeSurfer aparc.a2009s) should have ~151 labels."""
-        r = requests.get(f"{BASE_URL}/atlases/destrieux/destrieux_labels.json", timeout=15)
-        assert r.status_code == 200
-        data = r.json()
-        # 150 sulco-gyral regions + 1 Background entry → ~151
-        assert 140 <= len(data) <= 160, f"unexpected label count: {len(data)}"
-
-    def test_visual_areas_v1v5_labels_range(self):
-        """Iter 4: misc/visual_areas_v1v5.nii.gz should be the V1-V5 (Juelich indices 48-52) re-mapped file."""
-        r = requests.get(f"{BASE_URL}/atlases/misc/visual_areas_v1v5.nii.gz", timeout=30)
-        assert r.status_code == 200
-        # magic check only — content is binary NIfTI; just ensure it's served
-        head = r.content[:4]
-        assert head[:2] == b"\x1f\x8b" or head == b"\x5c\x01\x00\x00"
+    def test_every_labelled_atlas_has_canonical_labels(self):
+        for a in _installed_atlases():
+            if not a.get("hasLabels"):
+                continue
+            r = requests.get(f"{BASE_URL}{a['labelsUrl']}", timeout=15)
+            assert r.status_code == 200, f"{a['id']}: {r.status_code}"
+            regions = r.json()["regions"]
+            assert regions, f"{a['id']}: no regions"
+            assert all(isinstance(x["value"], int) and x["name"] for x in regions), a["id"]

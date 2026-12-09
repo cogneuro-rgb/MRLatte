@@ -4,6 +4,7 @@ import { applyFiberScalarColor } from "@/lib/viewer/meshGeometry";
 import { disposeTractBuffers, autoStrideFor } from "@/lib/gl/tractBuffers";
 import { POINT_BUDGET_TUBES } from "@/lib/gl/tractShaders";
 import { pctToStride } from "@/lib/gl/tractSettings";
+import { ensureOk } from "@/lib/http";
 
 // Auto-stride budget used at load, for BOTH addMeshFromFile and
 // addMeshFromUrl. POINT_BUDGET_TUBES (not the laxer POINT_BUDGET_LINES) is
@@ -115,7 +116,7 @@ export function createMeshApi(ctx, { scheduleRedraw }) {
       if (meshMap.current.has(id)) return meshMap.current.get(id);
       try {
         const resp = await fetch(url);
-        if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching ${url}`);
+        await ensureOk(resp);
         const blob = await resp.blob();
         const fname = url.split("/").pop() || `${id}.trx`;
         const file = new File([blob], fname, { type: "application/octet-stream" });

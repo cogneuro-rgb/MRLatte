@@ -1,0 +1,18 @@
+# OPTIONAL lqtpy: the `lqtpy` module in data/modules/manifest.json (type:
+# python-package, requires python-scipy). The lesion-metrics engine behind
+# backend/lesion_metrics.py and routers/lesion_metrics.py: quality checks and
+# Fix, the lesion measures in the report, LQTpy Analysis. lesion_metrics picks
+# it up when it is installed while MRLatte runs (_ensure_lqtpy).
+#
+# Pinned to a RELEASE WHEEL, not a git ref. A commit pin broke a build once
+# already: rewriting lqtpy's history made the pinned SHA unreachable and
+# `git fetch` failed with exit 128. A release asset is a stored file, so it
+# survives any later history rewrite. pip verifies the #sha256 and refuses the
+# install on mismatch, so a swapped asset fails loudly instead of shipping
+# different code. To upgrade: bump lqtpy's version, build the wheel, publish a
+# release, then update this URL and hash together, and the `lqtpy` entry in
+# the manifest (url, sha256, bytes, version) to match.
+#
+# Full installer only (assemble-bundle -Full stages it as python-lqtpy\, with
+# --no-deps: its numpy and nibabel are in the core, its SciPy in python-scipy\).
+lqtpy @ https://github.com/rohan3412/LQTpy/releases/download/v0.8.0/lqtpy-0.8.0-py3-none-any.whl#sha256=1abc66c4dbc2b99b66e438fe643f397dfd81a40f2f08b817a05217fe4b72bfd0

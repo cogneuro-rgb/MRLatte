@@ -3,8 +3,7 @@ import { Ruler, Move3d, AlignVerticalSpaceAround, Box, Crosshair, Plus, Trash2, 
 import { distanceMM, angleDeg, lesionMaxDiameter, lesionVolume, midlineShift, maskIntensityStats } from "@/lib/measure";
 import { saveBinaryFile } from "@/lib/workspace";
 import { toast } from "sonner";
-import { SectionLabel } from "@/components/ui/SectionLabel";
-import { ghostBtnCls, panelSelectCls, primaryBtnCls } from "@/lib/buttonVariants";
+import { ghostBtnCls, panelSelectCls } from "@/lib/buttonVariants";
 
 // Quotes a CSV field per RFC 4180 (wraps in quotes, doubling any embedded
 // quotes) whenever it contains a comma, quote, or newline.
@@ -170,32 +169,32 @@ export const MeasurePanel = ({
 
   const computeDiameter = () => {
     const id = selLesion || lesionLayers[0]?.id;
-    if (!id) return toast.error("No lesion layer");
+    if (!id) return toast.error("Add or draw a lesion first");
     const v = viewerRef.current?.getVolume?.(id);
-    if (!v?.img) return toast.error("Lesion volume unavailable");
+    if (!v?.img) return toast.error("That lesion hasn't finished loading. Wait a moment and try again.");
     const r = lesionMaxDiameter(v);
-    if (!r) return toast.error("Could not measure");
+    if (!r) return toast.error("This layer has no usable voxel grid, so it can't be measured");
     setDiam(r);
   };
   const computeVolume = () => {
     const id = selLesion || lesionLayers[0]?.id;
-    if (!id) return toast.error("No lesion layer");
+    if (!id) return toast.error("Add or draw a lesion first");
     const v = viewerRef.current?.getVolume?.(id);
-    if (!v?.img) return toast.error("Lesion volume unavailable");
+    if (!v?.img) return toast.error("That lesion hasn't finished loading. Wait a moment and try again.");
     const r = lesionVolume(v);
-    if (!r) return toast.error("Could not estimate volume");
+    if (!r) return toast.error("This layer has no usable voxel grid, so its volume can't be estimated");
     setVol(r);
   };
   const computeDrawingVolume = () => {
     const v = viewerRef.current?.getDrawingAsVolume?.();
     if (!v?.img) return toast.error("Nothing drawn yet");
     const r = lesionVolume(v);
-    if (!r) return toast.error("Could not estimate volume");
+    if (!r) return toast.error("This layer has no usable voxel grid, so its volume can't be estimated");
     setVol(r);
   };
 
   const maskOptions = [
-    ...lesionLayers.map((l) => ({ id: l.id, name: l.name })),
+    ...lesionLayers.map((l) => ({ id: l.id, name: `${l.name} (lesion)` })),
     ...roiLayers.map((l) => ({ id: l.id, name: l.name })),
     { id: "__drawing__", name: "Current drawing" },
   ];
@@ -211,7 +210,7 @@ export const MeasurePanel = ({
     const intVol = intensitySrc === "__base__"
       ? viewerRef.current?.getBaseVolume?.()
       : viewerRef.current?.getVolume?.(intensitySrc);
-    if (!intVol?.img) return toast.error("Intensity volume unavailable");
+    if (!intVol?.img) return toast.error("That intensity layer hasn't finished loading. Wait a moment and try again.");
     const r = maskIntensityStats(maskVol, intVol);
     if (!r) return toast.error("No overlapping voxels found");
     setRoiStats(r);
@@ -238,7 +237,7 @@ export const MeasurePanel = ({
   );
 
   return (
-    <div className="space-y-4" data-testid="measure-panel">
+    <div className="space-y-4" data-testid="measure-panel" data-flow="">
       {/* Export everything computed in this panel as one CSV file. */}
       <button
         className={`w-full ${btn}`}
@@ -251,16 +250,18 @@ export const MeasurePanel = ({
 
       {/* Measurements list */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 cap text-subtle">
-            <Ruler size={11} /> measurements
+        <div className="fit-row flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2 cap text-subtle">
+            <Ruler size={11} className="shrink-0" /> <span className="truncate">measurements</span>
           </div>
-          <div className="flex items-center gap-1">
-            <button className={btn} onClick={() => addMeasurement("distance")} data-testid="add-distance">
-              <Plus size={11} /> Dist
+          <div className="flex shrink-0 items-center gap-1">
+            <button className={btn} onClick={() => addMeasurement("distance")} data-testid="add-distance"
+              title="Add a distance (2 points)" aria-label="Add a distance">
+              <Plus size={11} /> <span className="fit-full">Dist</span>
             </button>
-            <button className={btn} onClick={() => addMeasurement("angle")} data-testid="add-angle">
-              <Triangle size={11} /> Angle
+            <button className={btn} onClick={() => addMeasurement("angle")} data-testid="add-angle"
+              title="Add an angle (3 points)" aria-label="Add an angle">
+              <Triangle size={11} /> <span className="fit-full">Angle</span>
             </button>
           </div>
         </div>
@@ -280,7 +281,7 @@ export const MeasurePanel = ({
                 className="flex-1 min-w-0 bg-transparent text-[12px] text-foreground focus:outline-none"
                 data-testid={`measurement-name-${m.id}`} />
               <span className="font-mono text-[12px] text-foreground tabular-nums flex-shrink-0">{measureValue(m)}</span>
-              <button onClick={() => removeMeasurement(m.id)}
+              <button onClick={() => removeMeasurement(m.id)} aria-label="Remove measurement" title="Remove measurement"
                 className="text-muted-foreground hover:text-destructive flex-shrink-0" data-testid={`measurement-remove-${m.id}`}>
                 <Trash2 size={12} />
               </button>
@@ -323,9 +324,9 @@ export const MeasurePanel = ({
                 <button onClick={() => setExpandedPin(isOpen ? null : p.id)}
                   className="font-mono text-[10.5px] text-muted-foreground hover:text-foreground flex-shrink-0"
                   data-testid={`pin-toggle-${p.id}`}>
-                  {isOpen ? "hide" : "values"}
+                  {isOpen ? "Hide" : "Values"}
                 </button>
-                <button onClick={() => removePin(p.id)}
+                <button onClick={() => removePin(p.id)} aria-label="Remove pin" title="Remove pin"
                   className="text-muted-foreground hover:text-destructive flex-shrink-0" data-testid={`pin-remove-${p.id}`}>
                   <Trash2 size={12} />
                 </button>
@@ -372,7 +373,7 @@ export const MeasurePanel = ({
         {diam && (
           <div className="font-mono text-[11px] text-muted-foreground">
             diameter: <span className="text-foreground">{diam.diameterMM.toFixed(1)} mm</span>
-            <span className="text-subtle"> · {diam.voxelCount} vox</span>
+            <span className="text-subtle"> · {diam.voxelCount.toLocaleString()} vox</span>
           </div>
         )}
       </div>
@@ -397,7 +398,7 @@ export const MeasurePanel = ({
           )}
         </div>
         <div className="text-[12px] text-subtle leading-relaxed">
-          place crosshair on a structure expected at the midline (MNI x≈0).
+          Place the crosshair on a structure expected at the midline (MNI x≈0).
         </div>
       </div>
 
@@ -444,13 +445,13 @@ export const MeasurePanel = ({
         </div>
         <div className="space-y-1">
           <div className="cap text-subtle">mask</div>
-          <select value={maskSrc} onChange={(e) => setMaskSrc(e.target.value)} className={selectCls} data-testid="roi-stats-mask">
+          <select value={maskSrc} onChange={(e) => setMaskSrc(e.target.value)} className={selectCls} aria-label="Mask" data-testid="roi-stats-mask">
             {maskOptions.map((o) => (<option key={o.id} value={o.id}>{o.name}</option>))}
           </select>
         </div>
         <div className="space-y-1">
           <div className="cap text-subtle">intensity source</div>
-          <select value={intensitySrc} onChange={(e) => setIntensitySrc(e.target.value)} className={selectCls} data-testid="roi-stats-intensity">
+          <select value={intensitySrc} onChange={(e) => setIntensitySrc(e.target.value)} className={selectCls} aria-label="Intensity source" data-testid="roi-stats-intensity">
             {intensityOptions.map((o) => (<option key={o.id} value={o.id}>{o.name}</option>))}
           </select>
         </div>

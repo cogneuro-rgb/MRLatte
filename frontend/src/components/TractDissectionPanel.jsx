@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useRef } from "react";
 import { GitBranch, Download, FileCode, SplitSquareHorizontal, Eye, EyeOff, Trash2, Save, Scissors } from "lucide-react";
 import FileUploader from "@/components/FileUploader";
 import { ToggleButton } from "@/components/ui/toggle-button";
@@ -19,7 +19,7 @@ import { useVisibleAtlases } from "@/hooks/use-atlases";
 import { useJobPoll } from "@/hooks/useJobPoll";
 import { buildStageSteps } from "@/lib/jobStages";
 import { toast } from "sonner";
-import { MAX_DEFAULT_NAME_LEN, stripNiftiExt, truncateName } from "@/lib/nameUtils";
+import { stripNiftiExt, truncateName } from "@/lib/nameUtils";
 import { activeToggleCls, primaryBtnCls } from "@/lib/buttonVariants";
 import { useModuleAvailable } from "@/hooks/useModuleAvailable";
 import { useReportDialog } from "@/hooks/useReportDialog";
@@ -108,6 +108,7 @@ function ModeSelect({ value, onChange, testId }) {
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className="w-full bg-panel border border-border text-[12px] text-foreground px-2 py-1.5"
+      aria-label="Which streamlines to keep"
       data-testid={testId}
     >
       <option value="through">Passes through this ROI</option>
@@ -129,6 +130,7 @@ function AtlasSelect({ value, onChange, testId }) {
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className="w-full bg-panel border border-border text-[12px] text-foreground px-2 py-1.5"
+        aria-label="Region atlas"
         data-testid={testId}
       >
         {atlases.map((a) => (
@@ -207,7 +209,7 @@ export const TractDissectionPanel = ({
   // be noise). Both lesions must be custom-named in "between" mode, since a
   // half-auto half-custom pair has no single clean sentence.
   const deriveDefaultTractName = () => {
-    const fallback = `Tract Dissection · ${new Date().toLocaleTimeString()}`;
+    const fallback = `Tract dissection · ${new Date().toLocaleTimeString()}`;
     if (mode === "between") {
       const a = stripNiftiExt(getFile(lesionFileA, selLesionIdA)?.name);
       const b = stripNiftiExt(getFile(lesionFileB, selLesionIdB)?.name);
@@ -321,13 +323,14 @@ export const TractDissectionPanel = ({
   };
 
   // ── Poll the running dissection job (hooks/useJobPoll.js) ──────────────────
-  // Mirrors OneClickSummaryPanel's poll loop. The heavy compute is unchanged —
+  // Mirrors ReportPanel's poll loop. The heavy compute is unchanged —
   // it just runs as a background job now, so we poll status.json for a progress
   // bar, then consume the final worker result (status.result) exactly as the
   // old single-await did (load the .trk mesh, show the result card, toasts).
   const { job, setJob, busy, cancelling, cancel: handleCancel } = useJobPoll({
     statusFn: dissectionStatus,
     cancelFn: cancelDissection,
+    notifyLabel: "Tract dissection",
     onCancelled: () => toast.info("Dissection cancelled"),
     onError: (s, curJob) => toast.error(
       curJob.mode === "between" ? "Between-dissection failed" : "Dissection failed",

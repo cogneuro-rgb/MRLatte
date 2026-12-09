@@ -64,13 +64,8 @@ export function ThemeProvider({ children }) {
     try { localStorage.setItem(STORAGE_KEY, mode); } catch (_e) { /* storage unavailable */ }
   }, []);
 
-  // Existing callers pick an explicit look: "light" | "dark".
-  const toggleTheme = useCallback(() => {
-    setAppearance(theme === "dark" ? "light" : "dark");
-  }, [theme, setAppearance]);
-
   return (
-    <ThemeContext.Provider value={{ theme, setTheme: setAppearance, toggleTheme, appearance, setAppearance }}>
+    <ThemeContext.Provider value={{ theme, setTheme: setAppearance, appearance, setAppearance }}>
       {children}
     </ThemeContext.Provider>
   );

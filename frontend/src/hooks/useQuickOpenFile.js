@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { classifyNiftiBuffer } from "@/lib/niftiClassify";
+import { niftiFileFor, niftiReadResult } from "@/lib/mif";
 import { BASE_VOLUME } from "@/lib/atlasConfig";
 import { isWorkspaceFileName, parseWorkspaceBytes } from "@/lib/workspace";
 
@@ -66,6 +67,8 @@ export function useQuickOpenFile({
   setFocusMode,
 }) {
   const [initialBaseVolume, setInitialBaseVolume] = useState(null);
+  // The desktop app started without a file: Dashboard shows the home screen.
+  const [launchedPlain, setLaunchedPlain] = useState(false);
   // What phase 1 found, for phase 2 to act on once the viewer is ready.
   // { kind: "none" | "error" | "base" | "timeseries" | "activation" | "lesion" | "multi", ... }
   const resolvedRef = useRef(null);
@@ -85,6 +88,7 @@ export function useQuickOpenFile({
     if (phase1StartedRef.current) return;
     phase1StartedRef.current = true;
     (async () => {
+      let createdUrl = null; // the base's blob URL, revoked if phase 1 fails after making it
       if (!window.mrlatte?.getPendingOpenFile) {
         resolvedRef.current = { kind: "none" };
         setInitialBaseVolume(BASE_VOLUME);
@@ -94,6 +98,7 @@ export function useQuickOpenFile({
         const pending = await window.mrlatte.getPendingOpenFile();
         if (!pending) {
           resolvedRef.current = { kind: "none" };
+          setLaunchedPlain(true);
           setInitialBaseVolume(BASE_VOLUME);
           return;
         }
@@ -107,7 +112,8 @@ export function useQuickOpenFile({
         if (pending.overlays) {
           const errors = [];
           const readClassified = async (f) => {
-            const res = await window.mrlatte.readOpenFile(f.filePath);
+            // A .mif becomes a NIfTI here, before anything looks at it (lib/mif.js).
+            const res = await window.mrlatte.readOpenFile(f.filePath).then(niftiReadResult);
             if (!res?.ok) {
               errors.push({ title: "Could not open file", message: READ_ERROR_MESSAGE[res?.error] || f.name });
               return null;
@@ -126,7 +132,7 @@ export function useQuickOpenFile({
             if (r) {
               base = {
                 file: new File([r.res.bytes], r.res.name),
-                blobUrl: URL.createObjectURL(new Blob([r.res.bytes])),
+                blobUrl: (createdUrl = URL.createObjectURL(new Blob([r.res.bytes]))),
                 filePath: pending.base.filePath,
                 kind: r.classified.kind,
               };
@@ -149,7 +155,7 @@ export function useQuickOpenFile({
           return;
         }
 
-        const res = await window.mrlatte.readOpenFile(pending.filePath);
+        const res = await window.mrlatte.readOpenFile(pending.filePath).then(niftiReadResult);
         if (!res?.ok) {
           resolvedRef.current = { kind: "error", title: "Could not open file", message: READ_ERROR_MESSAGE[res?.error] || pending.name };
           setInitialBaseVolume(BASE_VOLUME);
@@ -185,11 +191,14 @@ export function useQuickOpenFile({
 
         // base or timeseries: this file IS the viewer's first load — no
         // MNI152 fetch happens at all.
-        const blobUrl = URL.createObjectURL(new Blob([res.bytes]));
+        const blobUrl = (createdUrl = URL.createObjectURL(new Blob([res.bytes])));
         resolvedRef.current = { kind: classified.kind, file, blobUrl, filePath: pending.filePath };
         setInitialBaseVolume({ id: res.name, name: res.name, url: blobUrl, colormap: "gray", opacity: 1 });
       } catch (err) {
         console.error("[quick-open] phase 1 failed:", err);
+        // The base's blob (the whole scan, possibly hundreds of MB) was made
+        // before the failure and nothing will load it now.
+        if (createdUrl) URL.revokeObjectURL(createdUrl);
         resolvedRef.current = { kind: "error", title: "Quick-open failed", message: err?.message || String(err) };
         setInitialBaseVolume(BASE_VOLUME);
       }
@@ -289,9 +298,10 @@ export function useQuickOpenFile({
   const openDroppedFiles = async (files) => {
     const { handleBaseUpload, addUserFile, removeUserLayer } = cbRef.current;
     let baseTaken = false;
-    for (const file of files) {
+    for (let file of files) {
       let classified;
       try {
+        file = await niftiFileFor(file); // a .mif becomes a NIfTI (lib/mif.js)
         classified = await classifyNiftiBuffer(await file.arrayBuffer(), file.name);
       } catch (err) {
         toast.error("Could not open file", { description: file.name });
@@ -323,5 +333,5 @@ export function useQuickOpenFile({
     }
   };
 
-  return { initialBaseVolume, openDroppedFiles };
+  return { initialBaseVolume, openDroppedFiles, launchedPlain };
 }

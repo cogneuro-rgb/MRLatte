@@ -2,7 +2,8 @@
 // Sends a lesion NIfTI to the backend and receives affected-tract metrics
 // and downloadable NIfTI + .trk files.
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
+import { apiBase } from "@/lib/apiBase";
+import { apiFetch, ensureOk } from "@/lib/http";
 
 export async function dissectAvailable() {
   try {
@@ -38,12 +39,8 @@ export async function dissectTract(lesionFile, { name = "", atlas = "harvard_oxf
   fd.append("file", lesionFile, lesionFile.name);
   if (name) fd.append("name", name);
   fd.append("atlas", atlas);
-  const r = await fetch(`${apiBase}/api/tracts/dissect`, { method: "POST", body: fd });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/tracts/dissect`, { method: "POST", body: fd });
+  await ensureOk(r);
   return await r.json();
 }
 
@@ -65,12 +62,8 @@ export async function startDissection(lesionFile, { name = "", atlas = "harvard_
   fd.append("file", lesionFile, lesionFile.name);
   if (name) fd.append("name", name);
   fd.append("atlas", atlas);
-  const r = await fetch(`${apiBase}/api/tracts/dissect/start`, { method: "POST", body: fd });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/tracts/dissect/start`, { method: "POST", body: fd });
+  await ensureOk(r);
   return r.json();
 }
 
@@ -88,34 +81,22 @@ export async function startBetween(
   fd.append("mode_a", modeA);
   fd.append("mode_b", modeB);
   fd.append("atlas", atlas);
-  const r = await fetch(`${apiBase}/api/tracts/dissect/between/start`, { method: "POST", body: fd });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/tracts/dissect/between/start`, { method: "POST", body: fd });
+  await ensureOk(r);
   return r.json();
 }
 
 /** Poll a dissection job. Returns { stage, message, progress, done, error, result? }. */
 export async function dissectionStatus(jobId) {
-  const r = await fetch(`${apiBase}/api/tracts/dissect/status/${jobId}`);
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/tracts/dissect/status/${jobId}`);
+  await ensureOk(r);
   return r.json();
 }
 
 /** Cancel a running dissection job (kills the worker). Safe after done. */
 export async function cancelDissection(jobId) {
-  const r = await fetch(`${apiBase}/api/tracts/dissect/cancel/${jobId}`, { method: "POST" });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/tracts/dissect/cancel/${jobId}`, { method: "POST" });
+  await ensureOk(r);
   return r.json();
 }
 
@@ -154,11 +135,7 @@ export async function dissectBetween(
   fd.append("mode_a", modeA);
   fd.append("mode_b", modeB);
   fd.append("atlas", atlas);
-  const r = await fetch(`${apiBase}/api/tracts/dissect/between`, { method: "POST", body: fd });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try { detail = (await r.json()).detail || detail; } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  const r = await apiFetch(`${apiBase}/api/tracts/dissect/between`, { method: "POST", body: fd });
+  await ensureOk(r);
   return await r.json();
 }

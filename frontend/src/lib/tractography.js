@@ -3,7 +3,8 @@
 // For oversized files we delegate to the backend, which subsamples the
 // streamlines and returns a smaller file the renderer can handle.
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
+import { apiBase } from "@/lib/apiBase";
+import { apiFetch, ensureOk } from "@/lib/http";
 
 export async function tractSubsampleAvailable() {
   try {
@@ -21,21 +22,16 @@ export async function tractSubsampleAvailable() {
  * Returns a File (same format, fewer streamlines) or throws with a readable
  * message.
  */
-export async function subsampleTract(file, maxStreamlines = 200000) {
+export async function subsampleTract(file, maxStreamlines = 200000, signal) {
   const fd = new FormData();
   fd.append("file", file, file.name);
   fd.append("max_streamlines", String(maxStreamlines));
-  const r = await fetch(`${apiBase}/api/tracts/subsample`, {
+  const r = await apiFetch(`${apiBase}/api/tracts/subsample`, {
     method: "POST",
     body: fd,
+    signal,
   });
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try {
-      detail = (await r.json()).detail || detail;
-    } catch { /* keep status */ }
-    throw new Error(detail);
-  }
+  await ensureOk(r);
   const blob = await r.blob();
   return new File([blob], file.name, { type: "application/octet-stream" });
 }

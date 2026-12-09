@@ -2,35 +2,18 @@
 // conversion is delegated to the backend `dcm2niix` endpoint. The resulting
 // NIfTI is returned as a File and fed into the existing volume loaders.
 
-const apiBase = process.env.REACT_APP_BACKEND_URL || "";
-
-const DICOM_EXTS = [".dcm", ".ima", ".zip"];
-
-export function isDicomFile(file) {
-  const n = (file?.name || "").toLowerCase();
-  // Many DICOMs have no extension; treat extension-less files as candidates.
-  return DICOM_EXTS.some((e) => n.endsWith(e)) || !/\.[a-z0-9]+$/i.test(n);
-}
-
-export async function dicomConvertAvailable() {
-  try {
-    const r = await fetch(`${apiBase}/api/convert/dicom/available`);
-    if (!r.ok) return false;
-    const j = await r.json();
-    return !!j.available;
-  } catch {
-    return false;
-  }
-}
+import { apiBase } from "@/lib/apiBase";
+import { apiFetch, ensureOk, errorText } from "@/lib/http";
 
 /**
  * Convert a DICOM folder (or .zip) via the backend. dcm2niix may emit multiple
  * series; this returns the list so the caller can pick one.
  * @param {FileList|File[]} fileList
- * @param {(fraction:number)=>void} [onUploadProgress]  upload progress 0..1
+ * @param {(fraction:number, loaded:number, total:number)=>void} [onUploadProgress]  upload progress 0..1, and bytes
+ * @param {()=>void} [onUploadDone]  every byte is sent: the conversion starts now
  * @returns {Promise<{job_id:string, series:Array<{id,name,description,dims,n_slices,bytes}>}>}
  */
-export async function convertDicom(fileList, onUploadProgress) {
+export async function convertDicom(fileList, onUploadProgress, onUploadDone) {
   const fd = new FormData();
   for (const f of fileList) fd.append("files", f, f.name);
 
@@ -41,18 +24,18 @@ export async function convertDicom(fileList, onUploadProgress) {
     xhr.responseType = "json";
     if (onUploadProgress && xhr.upload) {
       xhr.upload.onprogress = (e) => {
-        if (e.lengthComputable) onUploadProgress(e.loaded / e.total);
+        if (e.lengthComputable) onUploadProgress(e.loaded / e.total, e.loaded, e.total);
       };
     }
+    if (onUploadDone && xhr.upload) xhr.upload.onload = () => onUploadDone();
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(xhr.response);
       } else {
-        const detail = xhr.response?.detail || `HTTP ${xhr.status}`;
-        reject(new Error(detail));
+        reject(new Error(errorText(xhr.response?.detail, xhr.status)));
       }
     };
-    xhr.onerror = () => reject(new Error("Network error during DICOM upload"));
+    xhr.onerror = () => reject(new Error("The DICOM upload was interrupted. Check that MRLatte is still running and try again."));
     xhr.send(fd);
   });
 }
@@ -67,16 +50,29 @@ export function dicomSeriesDownloadUrl(jobId, seriesId) {
 
 /**
  * Fetch one converted series as a File to hand to the volume loaders.
+ * onProgress(loaded, total) as it arrives; total is null when the response
+ * doesn't say its size.
  */
-export async function fetchDicomSeriesFile(jobId, seriesId) {
-  const r = await fetch(dicomSeriesDownloadUrl(jobId, seriesId));
-  if (!r.ok) {
-    let detail = `HTTP ${r.status}`;
-    try {
-      detail = (await r.json()).detail || detail;
-    } catch { /* keep status */ }
-    throw new Error(detail);
+export async function fetchDicomSeriesFile(jobId, seriesId, onProgress) {
+  const r = await apiFetch(dicomSeriesDownloadUrl(jobId, seriesId));
+  await ensureOk(r);
+  let blob;
+  if (onProgress && r.body?.getReader) {
+    const total = Number(r.headers.get("content-length")) || null;
+    const reader = r.body.getReader();
+    const parts = [];
+    let loaded = 0;
+    onProgress(0, total);
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      loaded += value.byteLength;
+      onProgress(loaded, total);
+    }
+    blob = new Blob(parts, { type: "application/gzip" });
+  } else {
+    blob = await r.blob();
   }
-  const blob = await r.blob();
   return new File([blob], `${seriesId}.nii.gz`, { type: "application/gzip" });
 }

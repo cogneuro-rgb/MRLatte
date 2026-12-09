@@ -34,7 +34,7 @@ Usage
 -----
     python tools/scripts/build_iit_named_tracts_atlas.py \
         [--bundles-dir IIT_bundles/IIT_bundles] \
-        [--out-dir     data/modules/atlases/iit]
+        [--out-dir     data/modules/atlases/iit_tracts]
 
 Output
 ------
@@ -192,7 +192,7 @@ def build(bundles_dir: str, out_dir: str) -> None:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bundles-dir", default="IIT_bundles/IIT_bundles")
-    ap.add_argument("--out-dir", default="data/modules/atlases/iit")
+    ap.add_argument("--out-dir", default="data/modules/atlases/iit_tracts")
     args = ap.parse_args()
     build(args.bundles_dir, args.out_dir)
 

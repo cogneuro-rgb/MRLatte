@@ -75,6 +75,9 @@ def main():
     # `import lnm_backend` fails with ModuleNotFoundError (dev works only because
     # normal Python prepends the script dir). Add it explicitly.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    # The atlas root comes from the parent, so lnm_backend never imports deps.
+    import atlas_registry
+    atlas_registry.set_atlas_dir(cfg.get("atlas_dir"))
     from lnm_backend import (
         Connectome, pool_indices, region_tables, t_threshold,
         static_png, mosaic_png, interactive_html,

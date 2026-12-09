@@ -1,15 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { runLesionQc } from "@/lib/lesionQc";
+import { runLesionQc, runLiveQc } from "@/lib/lesionQc";
+import { getCapabilities, hasFeature, closeLiveQc } from "@/lib/lesionMetrics";
+import { getPref } from "@/lib/preferences";
 
-// No draw changes for this long while paint mode is on -> run QC once in the
-// background. Named per CLAUDE.md §2 rather than an inline magic number.
-export const LESION_QC_IDLE_MS = 30000;
+// Live mode (lqtpy 0.8.0+, `qc.session`): instead of waiting for a pause, the
+// drawing is checked shortly after every stroke, in memory on the backend
+// (about 35 ms there), and the result is always on show as a small badge,
+// clean or not (`live`). The pause-and-warn behaviour below stays for an
+// older lqtpy. Both follow the same Preferences switch.
+const LIVE_DEBOUNCE_MS = 500;
 
 /**
  * Idle-drawing quality check (owner's idea-inbox request: "give a warning
  * during drawing after a certain time limit of no drawing"). While paint
  * mode is on and the drawing has content, run lqtpy QC in the background
- * after `LESION_QC_IDLE_MS` of no draw changes, and return any flags as
+ * after a pause in drawing (Preferences: on/off and how long, 30 s by default),
+ * and return any flags as
  * `idleWarning` — never a modal (a modal popping up mid-stroke would be
  * infuriating). Dashboard shows it as a persistent orange warning on the
  * viewer (not a toast, which vanished after a few seconds — owner's
@@ -34,7 +40,9 @@ export const LESION_QC_IDLE_MS = 30000;
  * idle timer that leads to a NEW check.
  *
  * @param {{viewerRef: object, active: boolean, mni: boolean}} args
- * @returns {{notifyDrawChange: () => void, idleWarning: {flags: object[], provenance: object, lesionId: string}|null}}
+ * @returns {{notifyDrawChange: () => void, idleWarning: {flags: object[], provenance: object, lesionId: string}|null,
+ *   live: {flags: object[], verdict: string|null, needsAttention: boolean, provenance: object}|null}}
+ *   `live`: the latest live check (live mode only, see LIVE_DEBOUNCE_MS), clean ones too.
  */
 export function useLesionQcIdle({ viewerRef, active, mni }) {
   // Live mirrors for the stable notifyDrawChange closure below — read
@@ -47,6 +55,13 @@ export function useLesionQcIdle({ viewerRef, active, mni }) {
   // The flagged QC result currently on show, or null. setIdleWarning is
   // stable, so the stable closures below can call it safely.
   const [idleWarning, setIdleWarning] = useState(null);
+  const [live, setLive] = useState(null);
+  // Whether this lqtpy can check live (asked when paint mode turns on), and the
+  // id of this drawing's session on the backend. A check that comes back after
+  // a newer one was asked for is dropped (`liveSeqRef`).
+  const liveOkRef = useRef(false);
+  const sessionRef = useRef(null);
+  const liveSeqRef = useRef(0);
 
   const timerRef = useRef(null);
   // lesionId of the drawing state already surfaced (warning shown) or found
@@ -77,6 +92,17 @@ export function useLesionQcIdle({ viewerRef, active, mni }) {
     setIdleWarning(result);
   };
 
+  // In a ref: it reads only refs and a state setter, so one copy serves every
+  // render (the stable draw-change closure below and the effect use it).
+  const runLiveRef = useRef(async () => {
+    if (!activeRef.current) return;
+    const seq = ++liveSeqRef.current;
+    if (!sessionRef.current) sessionRef.current = `drawing-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    const result = await runLiveQc({ viewerRef, session: sessionRef.current, mni: mniRef.current });
+    if (seq !== liveSeqRef.current || !activeRef.current) return; // a newer stroke, or paint mode off
+    setLive(result);   // null: an empty drawing, or nothing to say right now
+  });
+
   // Stable across renders (initialised once) — see the function doc above
   // for why this must never be recreated. Any drawing change retires the
   // warning on show: it described a drawing that no longer exists.
@@ -84,19 +110,42 @@ export function useLesionQcIdle({ viewerRef, active, mni }) {
     clearTimer();
     setIdleWarning(null);
     if (!activeRef.current) return;
-    timerRef.current = setTimeout(runIdleCheck, LESION_QC_IDLE_MS);
+    // Preferences can switch it off or change the pause; read at each draw
+    // change, so a change there applies to the next pause.
+    if (!getPref("idleQc")) { setLive(null); return; }
+    if (liveOkRef.current) {
+      timerRef.current = setTimeout(runLiveRef.current, LIVE_DEBOUNCE_MS);
+      return;
+    }
+    timerRef.current = setTimeout(runIdleCheck, getPref("idleQcSeconds") * 1000);
   });
 
-  // Stop the pending check, and drop the warning, the moment paint mode
-  // turns off.
+  // Paint mode on: ask once whether this lqtpy checks live (the LQTpy module
+  // may have been installed or updated since). Off: stop the pending check,
+  // drop what is on show and forget the backend session.
   useEffect(() => {
-    if (!active) {
-      clearTimer();
-      setIdleWarning(null);
+    if (active) {
+      let gone = false;
+      getCapabilities().then((caps) => {
+        if (gone) return;
+        liveOkRef.current = hasFeature(caps, "qc.session");
+        // A drawing that is already there gets its badge at once.
+        if (liveOkRef.current && getPref("idleQc")) runLiveRef.current();
+      }).catch(() => { liveOkRef.current = false; });
+      return () => { gone = true; };
     }
+    clearTimer();
+    setIdleWarning(null);
+    setLive(null);
+    liveSeqRef.current += 1;
+    if (sessionRef.current) { closeLiveQc(sessionRef.current); sessionRef.current = null; }
+    return undefined;
   }, [active]);
 
-  useEffect(() => clearTimer, []);
+  useEffect(() => () => {
+    clearTimer();
+    if (sessionRef.current) closeLiveQc(sessionRef.current);
+  }, []);
 
-  return { notifyDrawChange: notifyDrawChangeRef.current, idleWarning };
+  return { notifyDrawChange: notifyDrawChangeRef.current, idleWarning, live };
 }

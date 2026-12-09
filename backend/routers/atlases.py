@@ -49,6 +49,8 @@ _SIZE_TOLERANCE = 0.25
 
 _JOBS = {}
 _JOB_LOCK = threading.Lock()
+_INSTALLING = set()   # atlas ids with a catalog install running (under _JOB_LOCK)
+_JOB_KEEP_S = 3600    # finished jobs are forgotten after this
 
 
 # --------------------------------------------------------------------------- #
@@ -199,7 +201,7 @@ def _install_from_files(atlas_id, volume_src, regions, descriptor_fields, tracts
 @router.get("/atlases")
 async def list_atlases():
     """Everything the client needs to render the atlas list and the manager."""
-    installed = atlas_registry.list_atlases()
+    installed = await run_in_threadpool(atlas_registry.list_atlases)
     have = set()
     for d in installed:
         have.add(d["id"])
@@ -212,19 +214,6 @@ async def list_atlases():
         "order": [d["id"] for d in installed],
         "catalog": catalog,
     }
-
-
-@router.get("/atlases/catalog")
-async def get_catalog():
-    return {"atlases": _catalog()}
-
-
-@router.get("/atlases/{atlas_id}/labels")
-async def get_labels(atlas_id: str):
-    d = atlas_registry.resolve(atlas_id)
-    if d is None:
-        raise HTTPException(status_code=404, detail="no atlas '%s'" % atlas_id)
-    return {"id": d["id"], "regions": atlas_labels.read_labels_or_empty(d["labelsPath"])}
 
 
 # --------------------------------------------------------------------------- #
@@ -457,6 +446,8 @@ def _run_catalog_install(job_id: str, entry: dict):
         _set_job(job_id, stage="error", done=True, error=str(exc))
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+        with _JOB_LOCK:
+            _INSTALLING.discard(entry["atlasId"])
 
 
 @router.post("/atlases/catalog/{catalog_id}/install")
@@ -467,6 +458,17 @@ async def install_from_catalog(catalog_id: str):
     if atlas_registry.resolve(entry["atlasId"]) is not None:
         raise HTTPException(status_code=409,
                             detail="'%s' is already installed" % entry["atlasId"])
+    # Two installs of one atlas both passed the check above, and the loser's
+    # cleanup then deleted the winner's folder. Reserve it in one step.
+    with _JOB_LOCK:
+        if entry["atlasId"] in _INSTALLING:
+            raise HTTPException(status_code=409,
+                                detail="'%s' is already being installed" % entry["atlasId"])
+        _INSTALLING.add(entry["atlasId"])
+        cutoff = time.time() - _JOB_KEEP_S
+        for jid in [j for j, job in _JOBS.items()
+                    if job.get("done") and job.get("startedAt", 0) < cutoff]:
+            del _JOBS[jid]
     job_id = str(uuid.uuid4())
     _set_job(job_id, catalogId=catalog_id, stage="queued", progress=0.0,
              done=False, error=None, bytes_total=entry.get("bytes") or 0,
@@ -520,7 +522,7 @@ async def stage_import(
     stage = Path(tempfile.mkdtemp(dir=str(_staging_root()), prefix="atlas-import-"))
     stage_id = str(uuid.uuid4())
     try:
-        vol_path = deps.save_upload_nifti(volume, stage, stem="volume")
+        vol_path = await run_in_threadpool(deps.save_upload_nifti, volume, stage, stem="volume")
 
         regions, label_error = [], None
         if labels is not None:
